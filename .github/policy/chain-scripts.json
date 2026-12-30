@@ -591,6 +591,7 @@
       "path": "bin/release-publish.sh",
       "tools": [
         "bash",
+        "cosign",
         "crane",
         "skopeo",
         "jq",
@@ -603,7 +604,7 @@
         "bin/release-sign-verify.sh"
       ],
       "signs": false,
-      "reason": "Release, step release-publish: pushes the exact image bytes by digest to ghcr.io and Docker Hub and reads each registry back (REQ-CHAIN-007-AC7, REQ-REL-009-AC11); it signs nothing",
+      "reason": "Release, step release-publish: pushes the exact image bytes by digest to ghcr.io and Docker Hub, reads each registry back, attaches each image signature (cosign attach signature, then cosign verify --key) and only then puts on the tags (REQ-CHAIN-007-AC7, REQ-REL-009-AC11); it signs nothing",
       "reads_env": [
         "DOCKERHUB_USERNAME",
         "DOCKERHUB_TOKEN",
@@ -643,7 +644,7 @@
         "bin/release-sign-verify.sh"
       ],
       "signs": false,
-      "reason": "Release, step release-sign: holds no key. It checks the signatures Sign made (release-signed/, each with its Rekor entry) against build/keys/release.rsa.pub and attaches them: the image signatures (cosign attach signature, then cosign verify --key on each) and the release manifest attestations, Sign's bundles attached as referrers by digest in both registries (cosign attach signature, then cosign verify-attestation --key on each), the blobs bundles placed beside the blobs (REQ-CHAIN-007-AC8)",
+      "reason": "Release, step release-sign: holds no key. It checks the signatures Sign made (release-signed/, each with its Rekor entry) against build/keys/release.rsa.pub and attaches them: the release manifest attestations, Sign's bundles attached as referrers by digest in both registries (cosign attach signature, then cosign verify-attestation --key on each), the blobs bundles placed beside the blobs (REQ-CHAIN-007-AC8)",
       "reads_env": [
         "DOCKERHUB_USERNAME",
         "DOCKERHUB_TOKEN",

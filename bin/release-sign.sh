@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Release, fourth witnessed step: pushes the signatures made earlier in this job and holds no key. Every file in
-# release-signed/ is first checked by bin/release-sign-verify.sh (cosign, offline); a signature with no Rekor
-# entry, or one that is not this signature's, stops the step and names the file. Signatures go by digest to both
-# registries; the release manifest stays attached to each public digest as an OCI referrer: GHCR is required, Docker
-# Hub is best-effort with a loud warning. The earlier stages' Witness records are extra evidence, not signed again.
+# Release, fourth witnessed step: places the signatures made earlier in this job and holds no key. Every file in
+# release-signed/ is first checked by bin/release-sign-verify.sh (cosign, offline); a signature with no Rekor entry, or
+# one that is not this signature's, stops the step and names the file. release-publish attaches the image signatures.
+# The release manifest stays attached to each public digest as an OCI referrer: GHCR is required, Docker Hub is
+# best-effort with a loud warning. The earlier stages' Witness records are extra evidence, not signed again.
 set -euo pipefail
 for name in DOCKERHUB_USERNAME DOCKERHUB_TOKEN GH_TOKEN; do
   printenv "$name" > /dev/null || { echo "release-sign: $name is unset" >&2; exit 2; }
@@ -33,15 +33,6 @@ export DOCKER_CONFIG
 trap 'rm -rf "$DOCKER_CONFIG"' EXIT
 cosign login ghcr.io -u "$GITHUB_ACTOR" --password-stdin <<< "$GH_TOKEN"
 cosign login docker.io -u "$DOCKERHUB_USERNAME" --password-stdin <<< "$DOCKERHUB_TOKEN"
-for host in ghcr.io docker.io; do
-  for pair in "production:$prod" "fips:$fips"; do
-    v="${pair%%:*}"; d="${pair#*:}"; ref="$host/$repo@$d"
-    cosign attach signature --payload "$signed/images/$host/$v.payload" --signature "release-attach/$host/$v.sig" \
-      --rekor-response "release-attach/$host/$v.rekor.json" "$ref"
-    cosign verify --key "$pub" --new-bundle-format=false "$ref" > /dev/null ||
-      die "cosign verify --key does not pass on the signature attached to $ref"
-  done
-done
 # attach_manifest BUNDLE REF@DIGEST, checked as the guide checks it
 attach_manifest() {
   cosign attach signature --payload "$1" "$2" &&

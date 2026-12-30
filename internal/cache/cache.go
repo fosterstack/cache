@@ -9,7 +9,6 @@ import (
 	"io"
 	"log/slog"
 	"slices"
-	"strings"
 	"sync"
 
 	"github.com/fosterstack/cache/internal/blobstore"
@@ -60,7 +59,8 @@ type Cache struct {
 	// a stale total and select the same LRU candidates, repeating the candidate
 	// selection and lookups for one real eviction. The index record and the
 	// eviction pass are serialized, not the blob write.
-	evictMu sync.Mutex
+	evictMu              sync.Mutex
+	lastPassEndedOverCap bool
 
 	// keyMu guards keys, the per-key locks that order a key's blob replace and
 	// its index record (REQ-STORE-001-AC2): without them two Puts of one key
@@ -77,12 +77,8 @@ type keyLock struct {
 	refs int
 }
 
-// lockKey takes key's lock and returns the function that releases it. The lock
-// is named by the lower-cased key: keys differing only in case can name one
-// blob on a case-insensitive filesystem (REQ-PROTO-003-AC4). On a
-// case-sensitive one this merely serializes two distinct blobs.
+// lockKey takes key's lock and returns the function that releases it.
 func (c *Cache) lockKey(key string) func() {
-	key = strings.ToLower(key)
 	c.keyMu.Lock()
 	kl := c.keys[key]
 	if kl == nil {
@@ -100,7 +96,6 @@ func (c *Cache) lockKey(key string) func() {
 // eviction must never wait for a client, and a key being rewritten is recent
 // anyway.
 func (c *Cache) tryLockKey(key string) (release func(), ok bool) {
-	key = strings.ToLower(key)
 	c.keyMu.Lock()
 	if c.keys[key] != nil {
 		c.keyMu.Unlock()
@@ -278,11 +273,13 @@ func (c *Cache) Put(ctx context.Context, key string, r io.Reader) (int64, error)
 	defer releaseKey()
 	n, err := c.blobs.Put(key, r)
 	if err != nil {
-		if c.maxBytes > 0 && !errors.Is(err, ErrEntryTooLarge) {
+		if c.maxBytes > 0 {
 			releaseKey()
 			c.evictMu.Lock()
 			defer c.evictMu.Unlock()
-			c.evictToFit("")
+			if c.lastPassEndedOverCap {
+				c.evictToFit("")
+			}
 		}
 		return 0, err
 	}
@@ -342,6 +339,7 @@ func (c *Cache) evictToFit(keep string) {
 		c.log.Error("cache: eviction: total size lookup failed", "error", err)
 		return
 	}
+	defer func() { c.lastPassEndedOverCap = total > c.maxBytes }()
 	if total <= c.maxBytes {
 		return
 	}

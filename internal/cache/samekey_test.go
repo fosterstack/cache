@@ -257,30 +257,37 @@ func TestPanickingReaderDoesNotLockTheKey(t *testing.T) {
 	}
 }
 
-// Keys that differ only in case can name one blob (REQ-PROTO-003-AC4), so their Puts take ONE lock.
-func TestCaseAliasedKeysShareOneLock(t *testing.T) {
+// Keys that differ only in case are distinct keys: a PUT of one never waits for a PUT of the other.
+func TestCaseDifferingKeysDoNotWaitForEachOther(t *testing.T) {
 	c := newTestCache(t)
+	ctx := context.Background()
 	secondDone := make(chan struct{})
 	p := &pauseRecord{metaStore: c.meta, key: "Abc", reached: make(chan struct{})}
 	p.release = func() {
 		select {
 		case <-secondDone:
-		case <-time.After(400 * time.Millisecond):
+		case <-time.After(3 * time.Second):
+			t.Error("the Put of abc did not complete while the Put of Abc was inside its index record")
 		}
 	}
 	c.meta = p
 	var wg sync.WaitGroup
 	wg.Add(2)
-	go func() { defer wg.Done(); put(t, c, "Abc", "a") }()
+	go func() {
+		defer wg.Done()
+		if _, err := c.Put(ctx, "Abc", strings.NewReader("a")); err != nil {
+			t.Errorf("Put Abc: %v", err)
+		}
+	}()
 	<-p.reached
-	go func() { defer wg.Done(); defer close(secondDone); put(t, c, "abc", strings.Repeat("b", 100)) }()
+	go func() {
+		defer wg.Done()
+		defer close(secondDone)
+		if _, err := c.Put(ctx, "abc", strings.NewReader("bb")); err != nil {
+			t.Errorf("Put abc: %v", err)
+		}
+	}()
 	wg.Wait()
-	p.mu.Lock()
-	order := strings.Join(p.order, ",")
-	p.mu.Unlock()
-	if order != "Abc,abc" {
-		t.Fatalf("Record order = %s; the aliased Puts ran their record steps out of order (want Abc,abc)", order)
-	}
 }
 
 // evictOne refuses an entry that is gone or changed since it was selected, and reports a record it cannot read.
@@ -404,5 +411,65 @@ func TestFailedOverwriteStillEvictsWhatItsHeldKeyKeptOverTheCap(t *testing.T) {
 	}
 	if total, err := c.TotalSize(); err != nil || total > 100 {
 		t.Errorf("TotalSize = %d, %v; want at most the 100-byte cap", total, err)
+	}
+}
+
+func TestTooLargeOverwriteStillEvictsWhatItsHeldKeyKeptOverTheCap(t *testing.T) {
+	c := newTestCache(t, WithMaxBytes(100))
+	ctx := context.Background()
+	put(t, c, "old", strings.Repeat("a", 60))
+	slow := &blockingReader{started: make(chan struct{}), release: make(chan struct{})}
+	slowDone := make(chan error, 1)
+	go func() {
+		_, err := c.Put(ctx, "old", io.MultiReader(slow, strings.NewReader(strings.Repeat("b", 101))))
+		slowDone <- err
+	}()
+	<-slow.started
+	put(t, c, "new", strings.Repeat("c", 60))
+	close(slow.release)
+	if err := <-slowDone; !errors.Is(err, ErrEntryTooLarge) {
+		t.Fatalf("oversized overwrite: Put err = %v, want ErrEntryTooLarge", err)
+	}
+	if n, err := c.Stat("new"); err != nil || n != 60 {
+		t.Errorf("Stat new = %d, %v; want 60", n, err)
+	}
+	if _, err := c.Stat("old"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("Stat old = %v, want ErrNotFound", err)
+	}
+	if total, err := c.TotalSize(); err != nil || total > 100 {
+		t.Errorf("TotalSize = %d, %v; want at most the 100-byte cap", total, err)
+	}
+}
+
+type countTotals struct {
+	metaStore
+	reads atomic.Int32
+}
+
+func (m *countTotals) TotalSize() (int64, error) {
+	m.reads.Add(1)
+	return m.metaStore.TotalSize()
+}
+
+func TestFailedPutRunsNoEvictionPassWhenNoneEndedOverTheCap(t *testing.T) {
+	c := newTestCache(t, WithMaxBytes(100))
+	ctx := context.Background()
+	put(t, c, "first", strings.Repeat("a", 60))
+	put(t, c, "second", strings.Repeat("b", 60))
+	m := &countTotals{metaStore: c.meta}
+	c.meta = m
+	writeFailed := errors.New("upload failed")
+	if _, err := c.Put(ctx, "k", iotest.ErrReader(writeFailed)); !errors.Is(err, writeFailed) {
+		t.Fatalf("failed write: Put err = %v, want the write's error", err)
+	}
+	if n := m.reads.Load(); n != 0 {
+		t.Errorf("a failed write read the total size %d times; want no eviction pass", n)
+	}
+	m.reads.Store(0)
+	if _, err := c.Put(ctx, "k", strings.NewReader(strings.Repeat("c", 101))); !errors.Is(err, ErrEntryTooLarge) {
+		t.Fatalf("oversized entry: Put err = %v, want ErrEntryTooLarge", err)
+	}
+	if n := m.reads.Load(); n != 0 {
+		t.Errorf("an oversized Put read the total size %d times; want no eviction pass", n)
 	}
 }

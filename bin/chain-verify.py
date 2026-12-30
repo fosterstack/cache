@@ -450,7 +450,7 @@ def verify_record(pol, stage, rec_path, tmp, rekor_path=None):
     local_records(stage, rec_path)
     dsse, payload, ptype = read_record(stage, rec_path)
     stmt = check_record_type(stage, pol, ptype, payload)
-    check_signature(stage, pol, dsse, stmt["predicateType"], rekor_path or rekor_entries_path(rec_path, None), tmp)
+    check_signature(stage, pol, dsse, stmt["predicateType"], rekor_path or rekor_entries_path(rec_path), tmp)
     if stmt["predicateType"] == COLL:
         chain_items.check_record_env(stage, dsse, payload)
     return stmt, payload, dsse
@@ -524,12 +524,10 @@ def parse_digest_bytes(raw, stage="sign"):
     return obj
 
 
-def rekor_entries_path(record, given):
-    """The Rekor entries file of a record: the one named, else <record>.rekor.json beside it (Release lays them out so:
-    provenance.json and provenance.rekor.json). Whether this record needs one is verify_record's decision; a file that
-    is not there is a refusal there."""
-    if given:
-        return given
+def rekor_entries_path(record):
+    """The Rekor entries file beside a record: <record>.rekor.json (Release lays them out so: provenance.json and
+    provenance.rekor.json). Whether this record needs one is verify_record's decision; a file that is not there is a
+    refusal there."""
     base = record[:-len(".json")] if record.endswith(".json") else record
     return base + ".rekor.json"
 
@@ -537,7 +535,7 @@ def rekor_entries_path(record, given):
 def cmd_verify(a):
     pol = load_json(a.policy, "policy")
     with tempfile.TemporaryDirectory() as tmp:
-        verify_record(pol, a.stage, a.record, tmp, rekor_path=rekor_entries_path(a.record, a.rekor_entries))
+        verify_record(pol, a.stage, a.record, tmp, rekor_path=a.rekor_entries)
     print("ok")
 
 
@@ -559,7 +557,7 @@ def cmd_stage_start(a):
     chain_items.check_digest_bytes(a.previous, d_bytes)
     with tempfile.TemporaryDirectory() as tmp:
         stmt, _payload, dsse = verify_record(pol, a.previous, a.record, tmp,
-                                             rekor_path=rekor_entries_path(a.record, a.rekor_entries))
+                                             rekor_path=a.rekor_entries)
     d_obj = parse_digest_bytes(d_bytes, a.previous)     # the format check Sign applies, before any comparison
     digest_compare(a.previous, stmt, d_bytes, d_obj)
     print("ok")
@@ -729,7 +727,7 @@ def provenance_statement(pol, obj, byproducts):
 def sign_record(statement_path, out_record, bundle_path):
     """Sign the statement's bytes with the release key (cosign attest-blob), keep the bundle at `bundle_path`, and cut
     from it `out_record` (a DSSE envelope with exactly one signature) and the entries file beside it."""
-    entries = rekor_entries_path(out_record, None)
+    entries = rekor_entries_path(out_record)
     # both paths are checked before anything is signed: lexists counts a symlink or a directory as taken
     for path, what in ((out_record, "record"), (entries, "entries file")):
         if os.path.lexists(path):
@@ -857,9 +855,6 @@ def sr_received(stage, rec_dir, art_dir, name):
             refuse(stage, "record: %s/%s is not a regular file (a link or a folder in a record directory)" % (name, n))
         if n.endswith(".local.json"):
             continue
-        if n not in SR_DATA:
-            refuse(stage, "record: %s holds %s, which is neither the record (<step>-collection.local.json) nor a "
-                          "data file (%s)" % (name, n, " ".join(SR_DATA)))
         got[n] = hash_of(path, stage, n)
     if art_dir:
         base = os.path.join(art_dir, name)

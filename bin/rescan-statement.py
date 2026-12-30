@@ -379,12 +379,17 @@ def _fixed_versions(v, package):
         typ = _osv_type(named.get("ecosystem"), named.get("name"))
         return typ and typ.split(":")[0]
     name, typ = package.get("name"), purl_type(package)
-    fixed = [event["fixed"]
-             for affected in v.get("affected") or []
-             for other in [affected.get("package") or {}]
-             if other.get("name") == name and typ in (None, purl_type(other))
-             for span in affected.get("ranges") or [] if span.get("type") != "GIT"
-             for event in span.get("events") or [] if "fixed" in event]
+    fixed = []
+    for affected in v.get("affected") or []:
+        other = affected.get("package") or {}
+        if other.get("name") != name or typ not in (None, purl_type(other)):
+            continue
+        for span in affected.get("ranges") or []:
+            if span.get("type") == "GIT":
+                continue
+            for event in span.get("events") or []:
+                if "fixed" in event:
+                    fixed.append(event["fixed"])
     return fixed or None
 
 

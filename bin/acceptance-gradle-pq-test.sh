@@ -113,7 +113,7 @@ done
 check "gradle pq: a ready server prints no docker logs and removes nothing" not logged docker.log '^docker \(logs\|rm\)'
 check "gradle pq: cert.pem is made in PQ_TLS_DIR, world-readable" world_readable "$CASE/tls/cert.pem"
 check "gradle pq: key.pem is made in PQ_TLS_DIR, world-readable" world_readable "$CASE/tls/key.pem"
-check "gradle pq: the key is a P-256 key" grep -qiE 'prime256v1|P-256' "$CASE/openssl.log"
+check "gradle pq: the key is a P-256 key" grep -qiF -e prime256v1 -e P-256 "$CASE/openssl.log"
 check "gradle pq: a subject alternative name is DNS:localhost" logged openssl.log 'DNS:localhost'
 check "gradle pq: a subject alternative name is IP:127.0.0.1" logged openssl.log 'IP:127.0.0.1'
 check "gradle pq: the certificate is valid for a couple of days (-days 2 to 7)" \

@@ -14,7 +14,6 @@ def yaml_block(heading):
     return rest.partition("```")[0].rstrip()
 
 
-# Grab the first fenced yaml block under each documented H2.
 manifest = "\n---\n".join(yaml_block(heading) for heading in (
     "## Secret (credentials)", "## PersistentVolumeClaim", "## Deployment", "## Service"))
 open(f"{scratch}/fscache-k8s.yaml", "w").write(manifest + "\n")
