@@ -536,8 +536,8 @@ for f in README.md SECURITY.md CONTRIBUTING.md CHANGELOG.md docs/new.md docs/dee
   bin/release-merge.sh bin/analyze-egress-trace.py bin/archive-push.sh bin/chain-verify.py bin/chain_common.py \
   bin/cosign-sign.sh bin/coverage-gate.sh bin/docs-only.sh bin/grype-scan.sh bin/guide_plan_judge.py \
   bin/inspector-gate.py \
-  bin/install-scanner.sh bin/layout-archive.sh bin/lock-proof.sh bin/nothing-to-release.sh \
-  bin/panel.py bin/promote-plan.sh bin/rescan-statement.py bin/sealed-proof.sh bin/suite-guard.sh bin/tag-notes.py \
+  bin/install-scanner.sh bin/layout-archive.sh bin/nothing-to-release.sh \
+  bin/panel.py bin/promote-plan.sh bin/rescan-statement.py bin/suite-guard.sh bin/tag-notes.py \
   bin/vendor-check.sh bin/vendor-provenance.py bin/vendor-provenance-records.py \
   bin/with-aws-token.sh bin/witness-step.sh; do
   n=$((n + 1)); change_repo "yes$n"; change "$f"; commit_all; no_release "AC1 only $f changed"

@@ -126,16 +126,6 @@
       ]
     },
     {
-      "path": "bin/chain-bytes-sha.py",
-      "tools": [
-        "at",
-        "git"
-      ],
-      "runs": [],
-      "signs": false,
-      "reason": "the chain-file set defined once (the release and stage workflows, the listed scripts, the policy files but the marker) and the rc-proof marker's local checks; loaded by chain-verify.py rc-proof (the marker gate of ci.yml); reads git objects with git cat-file and ls-tree, runs no listed script and signs nothing; `at` is the word of its `refused at` line"
-    },
-    {
       "path": "bin/vex-index.py",
       "tools": [
         "python3",
@@ -600,7 +590,6 @@
       ],
       "runs": [
         "bin/release-common.sh",
-        "bin/release-layout.py",
         "bin/release-sign-verify.sh"
       ],
       "signs": false,
@@ -889,14 +878,6 @@
           "why": "the quoted prefix \"go\" of a Go version string (go1.27.2) in a string method call; it is text compared with a version, not the go command"
         }
       ]
-    },
-    {
-      "path": "bin/release-layout.py",
-      "tools": [],
-      "runs": [],
-      "signs": false,
-      "reason": "Release, step release-publish: the OCI layout directory is the image Build attested (index.json holds the one attested descriptor, every blob hashes to its name, the index, manifests, configs and layers are present), checked before any login or push (REQ-CHAIN-007-AC7)",
-      "reads_env": []
     },
     {
       "path": "bin/apk-tool.py",

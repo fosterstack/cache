@@ -365,7 +365,7 @@ runeach fail "v030: the removed recipe comparer is no longer admitted" "bin/comp
 runeach fail "v030: the removed apko lock wrapper is no longer admitted" "bin/apko-lock.sh"
 passfam "v030: the token wrapper of the release steps" "bin/with-aws-token.sh"
 passfam "v030: the build-chain scripts" "bin/build-apk.sh" "bin/assemble-image.sh" "bin/apk-common.sh" \
-    "bin/release-sign-apks.sh" "bin/sealed-proof.sh" "bin/lock-proof.sh" \
+    "bin/release-sign-apks.sh" \
     ".github/scripts/refresh.sh" ".github/scripts/create-hotfix.sh"
 passfam "v030: the build-chain Python tools" "bin/apk-tool.py" "bin/gen-recipes.py" \
   "bin/go-module-sbom.py" \
@@ -383,8 +383,8 @@ runeach fail "v030: bin/x/assemble-image.sh (extra segment) refused" "bin/x/asse
 runeach fail "v030: assemble-image.sh one directory up refused"   "assemble-image.sh" "gen-recipes.py"
 runeach fail "v030: suffixed script names refused"                "bin/assemble-image.sh.orig" \
     "bin/apk-tool.py.bak"
-runeach fail "v030: sibling names refused" "bin/sealed-proof-test.sh" "bin/build-apk-lib.sh" \
-  "bin/melange-apko-test.sh" ".github/scripts/refresh.pl" "bin/lock-proof.py"
+runeach fail "v030: sibling names refused" "bin/build-apk-lib.sh" \
+  "bin/melange-apko-test.sh" ".github/scripts/refresh.pl"
 runeach fail "v030: bin/../build-apk.sh traversal refused"        "bin/../build-apk.sh"
 
 passfam "REQ-CHAIN-001-AC5: the sandbox wall probe and its six recipe templates" \
@@ -481,10 +481,8 @@ runeach fail "REQ-CHAIN-008: verify-key-page-test near-miss refused" "bin/verify
 passfam "REQ-CHAIN-007: the Release scripts and helpers" \
   "bin/release-verify.sh" "bin/release-apks.sh" "bin/release-publish.sh" "bin/release-sign.sh" \
   "bin/release-assets.sh" \
-  "bin/release-metadata.py" "bin/release-layout.py" "bin/release-gate.py"
-runeach fail "REQ-CHAIN-007: Release helper near-misses refused" "bin/release-layout.py.bak" \
-    "bin/release-layout.pyx" "bin/Release-Layout.py" "bin/release-other.py" "bin/sub/release-layout.py" \
-    "./bin/release-layout.py"
+  "bin/release-metadata.py" "bin/release-gate.py"
+runeach fail "REQ-CHAIN-007: Release helper near-misses refused" "bin/release-other.py"
 passfam "REQ-CHAIN-007: the sign verifier" "bin/release-sign-verify.sh"
 runeach fail "REQ-CHAIN-007: sign-verify and referrer-verify-test near-misses refused" \
     "bin/release-sign-verify.py" "bin/release-sign-verify.sh.bak" "bin/Release-Sign-Verify.sh" \
