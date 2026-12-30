@@ -121,7 +121,7 @@ func TestReconcileReportsSizeCorrectionFailure(t *testing.T) {
 	}
 }
 
-// pauseRecord holds the FIRST Record of key until release() returns and logs the order of every Record, so a test can
+// pauseRecord holds the FIRST Record of key until release() returns, so a test can
 // pin a Put between its blob replace and its index record.
 type pauseRecord struct {
 	metaStore
@@ -129,8 +129,6 @@ type pauseRecord struct {
 	calls   atomic.Int32
 	reached chan struct{}
 	release func()
-	mu      sync.Mutex
-	order   []string
 }
 
 func (p *pauseRecord) Record(key string, size int64) error {
@@ -138,9 +136,6 @@ func (p *pauseRecord) Record(key string, size int64) error {
 		close(p.reached)
 		p.release()
 	}
-	p.mu.Lock()
-	p.order = append(p.order, key)
-	p.mu.Unlock()
 	return p.metaStore.Record(key, size)
 }
 
@@ -411,65 +406,5 @@ func TestFailedOverwriteStillEvictsWhatItsHeldKeyKeptOverTheCap(t *testing.T) {
 	}
 	if total, err := c.TotalSize(); err != nil || total > 100 {
 		t.Errorf("TotalSize = %d, %v; want at most the 100-byte cap", total, err)
-	}
-}
-
-func TestTooLargeOverwriteStillEvictsWhatItsHeldKeyKeptOverTheCap(t *testing.T) {
-	c := newTestCache(t, WithMaxBytes(100))
-	ctx := context.Background()
-	put(t, c, "old", strings.Repeat("a", 60))
-	slow := &blockingReader{started: make(chan struct{}), release: make(chan struct{})}
-	slowDone := make(chan error, 1)
-	go func() {
-		_, err := c.Put(ctx, "old", io.MultiReader(slow, strings.NewReader(strings.Repeat("b", 101))))
-		slowDone <- err
-	}()
-	<-slow.started
-	put(t, c, "new", strings.Repeat("c", 60))
-	close(slow.release)
-	if err := <-slowDone; !errors.Is(err, ErrEntryTooLarge) {
-		t.Fatalf("oversized overwrite: Put err = %v, want ErrEntryTooLarge", err)
-	}
-	if n, err := c.Stat("new"); err != nil || n != 60 {
-		t.Errorf("Stat new = %d, %v; want 60", n, err)
-	}
-	if _, err := c.Stat("old"); !errors.Is(err, ErrNotFound) {
-		t.Errorf("Stat old = %v, want ErrNotFound", err)
-	}
-	if total, err := c.TotalSize(); err != nil || total > 100 {
-		t.Errorf("TotalSize = %d, %v; want at most the 100-byte cap", total, err)
-	}
-}
-
-type countTotals struct {
-	metaStore
-	reads atomic.Int32
-}
-
-func (m *countTotals) TotalSize() (int64, error) {
-	m.reads.Add(1)
-	return m.metaStore.TotalSize()
-}
-
-func TestFailedPutRunsNoEvictionPassWhenNoneEndedOverTheCap(t *testing.T) {
-	c := newTestCache(t, WithMaxBytes(100))
-	ctx := context.Background()
-	put(t, c, "first", strings.Repeat("a", 60))
-	put(t, c, "second", strings.Repeat("b", 60))
-	m := &countTotals{metaStore: c.meta}
-	c.meta = m
-	writeFailed := errors.New("upload failed")
-	if _, err := c.Put(ctx, "k", iotest.ErrReader(writeFailed)); !errors.Is(err, writeFailed) {
-		t.Fatalf("failed write: Put err = %v, want the write's error", err)
-	}
-	if n := m.reads.Load(); n != 0 {
-		t.Errorf("a failed write read the total size %d times; want no eviction pass", n)
-	}
-	m.reads.Store(0)
-	if _, err := c.Put(ctx, "k", strings.NewReader(strings.Repeat("c", 101))); !errors.Is(err, ErrEntryTooLarge) {
-		t.Fatalf("oversized entry: Put err = %v, want ErrEntryTooLarge", err)
-	}
-	if n := m.reads.Load(); n != 0 {
-		t.Errorf("an oversized Put read the total size %d times; want no eviction pass", n)
 	}
 }

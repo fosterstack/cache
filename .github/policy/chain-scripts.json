@@ -622,12 +622,6 @@
           "line": "  if [ \"$own\" != \"${pair#*:}\" ]; then echo \"release-publish: images/${pair%%:*} is $own, Build attested ${pair#*:}: refusing to publish it\" >&2; exit 1; fi",
           "count": 1,
           "why": "a test command ([ ... ] or [[ ... ]]) on this line holds a quoted substitution or parameter expansion: it is a test, not a subscript (REQ-CHAIN-001-AC1; tool-generated waiver reviewed as one batch in PR 452, every waived line is a real test)"
-        },
-        {
-          "rule": "deny",
-          "line": "    want=\"$prod\"; [ \"${entry%%:*}\" = fips ] && want=\"$fips\"",
-          "count": 2,
-          "why": "a test command ([ ... ] or [[ ... ]]) on this line holds a quoted substitution or parameter expansion: it is a test, not a subscript (REQ-CHAIN-001-AC1; tool-generated waiver reviewed as one batch in PR 452, every waived line is a real test)"
         }
       ]
     },

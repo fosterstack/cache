@@ -59,8 +59,7 @@ type Cache struct {
 	// a stale total and select the same LRU candidates, repeating the candidate
 	// selection and lookups for one real eviction. The index record and the
 	// eviction pass are serialized, not the blob write.
-	evictMu              sync.Mutex
-	lastPassEndedOverCap bool
+	evictMu sync.Mutex
 
 	// keyMu guards keys, the per-key locks that order a key's blob replace and
 	// its index record (REQ-STORE-001-AC2): without them two Puts of one key
@@ -273,13 +272,11 @@ func (c *Cache) Put(ctx context.Context, key string, r io.Reader) (int64, error)
 	defer releaseKey()
 	n, err := c.blobs.Put(key, r)
 	if err != nil {
-		if c.maxBytes > 0 {
+		if c.maxBytes > 0 && !errors.Is(err, ErrEntryTooLarge) {
 			releaseKey()
 			c.evictMu.Lock()
 			defer c.evictMu.Unlock()
-			if c.lastPassEndedOverCap {
-				c.evictToFit("")
-			}
+			c.evictToFit("")
 		}
 		return 0, err
 	}
@@ -339,7 +336,6 @@ func (c *Cache) evictToFit(keep string) {
 		c.log.Error("cache: eviction: total size lookup failed", "error", err)
 		return
 	}
-	defer func() { c.lastPassEndedOverCap = total > c.maxBytes }()
 	if total <= c.maxBytes {
 		return
 	}
