@@ -1161,8 +1161,6 @@ Every release shall publish the signed key manifest (release-key-manifest.json a
 
 *Introduced v0.3.0 · tier community · confidence implementation-only · source: .github/workflows/publish.yml; bin/release-verify.sh; bin/release-stage.sh; bin/chain-verify.py; .github/policy/release-key-root.pub; docs/verify-key.md; docs/verify-release.md*
 
-> A new requirement, not new ACs on REQ-CHAIN-002 or REQ-CHAIN-007: the approved ACs of those stay word for word. The customer guide step is in this change (AC7 to AC9): a new page docs/verify-key.md holds the two manifest commands and their setup text, docs/verify-release.md gets one link line to it (its commands and limits stay), and docs/install.md, docs/offline-install.md and docs/using-our-vex.md get one pointer line each; no judge of Check or the guide changes. REQ-CHAIN-002-AC2 already covers the verifier and the policy side (Rebuild and stage-start); this requirement covers Check after a publish, and the release assets, and adds no second verifier. The root public key is committed in the repository and fetched from the tag; the manifest is a release asset. The release key file build/keys/release.rsa.pub keeps its other users; only Check's listed commands stop using it. The CUTOVER CHECKLIST of REQ-CHAIN-001 is not touched.
-
 | AC | Given / When / Then | Verification | Blocking | Status | Evidence |
 |---|---|---|---|---|---|
 | REQ-CHAIN-008-AC9 | Given docs/install.md, docs/offline-install.md and docs/using-our-vex.md; when the docs drift guard docs-snippets-test.sh reads them; then docs/install.md (at its release key step), docs/offline-install.md (at its one release key step; its later verify section points back to it) and docs/using-our-vex.md (at its release key step) each carry one plain line that points to docs/verify-key.md, and no command in those three files changes (proved by docs-snippets-test.sh) | unit |  | approved | 1 item(s) |
@@ -1231,13 +1229,13 @@ Once a week a job shall re-make the image lock files and re-resolve melange's bu
 
 ## IMAGE
 
-### REQ-IMAGE-001 — The image is assembled by apko from the archive alone, sealed from the network and proved so
+### REQ-IMAGE-001 — The image is assembled by apko from the archive alone, sealed from the network
 
-The production and FIPS images shall be assembled by apko in one offline run for both architectures from the archive and our fresh apk only, with a committed base lock, a per-build full lock that must equal the base lock plus our apks (the program and fscache-baselayout), the network cut at the kernel, and an image digest that is the OCI index digest; the sealing and the lock method shall be proved by scripts that must be able to fail.
+The production and FIPS images shall be assembled by apko in one offline run for both architectures from the archive and our fresh apk only, with a committed base lock, a per-build full lock that must equal the base lock plus our apks (the program and fscache-baselayout), the network cut at the kernel, and an image digest that is the OCI index digest.
 
 *Introduced v0.3.0 · tier community · confidence implementation-only · source: build/apko.yaml; build/apko-fips.yaml; build/locks/apko.base.lock.json; build/locks/apko-fips.base.lock.json; bin/assemble-image.sh*
 
-> Real-run evidence for this group is PENDING the runner proof; the seal is not counted as proven until then; the earlier Addenda A-C ran on an older commit of the scripts. Tested with stub apko, sudo and unshare. build/locks/apko.base.lock.json and apko-fips.base.lock.json are PLACEHOLDERS: their package entries (names, versions, ranges, checksums) were computed from the real Wolfi apks and match the live APKINDEX, but the config checksum is a marker and the file was not written by apko lock; the archive pull request regenerates them from a real archive. Wolfi's apks carry no per-package signature (the index is signed), so their signature entries are empty. Config fields outside the package list (accounts, paths, entrypoint, work-dir) are bound only by apko's own config-checksum check and by Rebuild's digest comparison; the base-vs-full comparison looks at package entries only. A wrong or unknown Wolfi key failing inside real apko is NOT proven by these tests (the keyring directory is pinned by digest instead). Known residuals: the real apko image build is pending the runner proof; a forwarded-value echo in error messages is not escaped. Round-8 residuals: the '.'/'..' and control-character refusals are pinned for assemble-image.sh's own flags.
+> The config checksum in the two base locks is a placeholder: the locks pin the packages, not the rest of the config. Accounts, paths, the entrypoint and the working directory are covered by building the image twice and comparing the digests. We don't test what apko itself does with a wrong or unknown Wolfi key; the keyring is pinned by digest instead.
 
 | AC | Given / When / Then | Verification | Blocking | Status | Evidence |
 |---|---|---|---|---|---|

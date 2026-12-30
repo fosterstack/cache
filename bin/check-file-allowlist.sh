@@ -181,8 +181,7 @@ ALLOW_FILES=(
   'build/keys/assembly.rsa.pub'
   'build/keys/assembly.rsa'
   'build/keys/release.rsa.pub'
-  # Build-chain scripts: apk-common, build-apk, assemble-image, release-sign-apks (.sh);
-  # apk-tool, apk_sections, gen-recipes, go-module-sbom (.py).
+  # Build-chain scripts.
   'bin/apk-common.sh'
   'bin/build-apk.sh'
   'bin/assemble-image.sh'
