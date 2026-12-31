@@ -21,8 +21,8 @@ while IFS= read -r file; do
     bin/*-test.sh|bin/acceptance-*|bin/check-*|bin/persona-uat*|bin/release-*) ;;
     bin/analyze-egress-trace.py|bin/archive-push.sh|bin/chain*|bin/coverage-gate.sh|bin/docs-only.sh) ;;
     bin/grype-scan.sh|bin/guide_plan_judge.py|bin/inspector-*|bin/install-scanner.sh|bin/layout-archive.sh) ;;
-    bin/lock-proof.sh|bin/nothing-to-release.sh|bin/panel.py|bin/promote-plan.sh) ;;
-    bin/rescan-statement.py|bin/sealed-proof.sh|bin/suite-guard.sh|bin/tag-notes.py) ;;
+    bin/nothing-to-release.sh|bin/panel.py|bin/promote-plan.sh) ;;
+    bin/rescan-statement.py|bin/suite-guard.sh|bin/tag-notes.py) ;;
     bin/cosign-sign.sh|bin/vendor-check.sh|bin/vendor-provenance*.py|bin/with-aws-token.sh|bin/witness*.sh) ;;
     *) echo "$file needs a release"; exit 1 ;;
   esac

@@ -475,33 +475,6 @@ def apko_verdict(kind, rc, probe):
         "the seal first" % probe, 1)
 
 
-VICTIM_CHARS = set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._+-")
-
-
-def base_lock_victim(lock, script):
-    """The first package of the base lock by name and architecture. Its name and version become a path, so only plain
-    characters are accepted."""
-    try:
-        packages = json.load(open(lock))["contents"]["packages"]
-        first = min(packages, key=lambda p: (p["name"], p["architecture"]))
-    except (OSError, ValueError, KeyError, TypeError):
-        print("%s: %s is not a lock whose contents.packages name each package and its architecture" % (script, lock),
-              file=sys.stderr)
-        sys.exit(2)
-    if first["architecture"] not in ("x86_64", "aarch64"):
-        print("%s: the base lock's first package has the architecture %r, not x86_64 or aarch64" %
-              (script, first["architecture"]), file=sys.stderr)
-        sys.exit(2)
-    for field in ("name", "version"):
-        value = first.get(field)
-        plain = isinstance(value, str) and not set(value) - VICTIM_CHARS
-        if not plain or value in ("", ".") or value.startswith("-") or ".." in value:
-            print("%s: the base lock's first package has the %s %r; only letters, digits and ._+- are accepted"
-                  % (script, field, value), file=sys.stderr)
-            sys.exit(2)
-    return "%s/%s-%s.apk" % (first["architecture"], first["name"], first["version"])
-
-
 # name -> (function, fewest words, most words); the answer a function returns is printed
 DECISIONS = {
     "check-roots": (check_roots, 4, 4),
@@ -556,12 +529,10 @@ def main():
     elif len(a) == 3 and a[0] == "check-index":
         for arch, path in sorted(check_index(a[1], a[2]).items()):
             print("%s\t%s" % (arch, path))
-    elif len(a) == 3 and a[0] == "base-lock-victim":
-        print(base_lock_victim(a[1], a[2]))
     else:
         print("usage: oci-digest.py unpack TAR DIR DIGEST MANIFESTS | make-view REC ARCHIVE VIEW | "
               "render-config CONFIG OUT VERSION LABELVERSION REVISION | check-keys REC DIR | check-index REC ARCHIVE "
-              "| base-lock-victim LOCK SCRIPT | " + " | ".join(sorted(DECISIONS)) + " ...", file=sys.stderr)
+              "| " + " | ".join(sorted(DECISIONS)) + " ...", file=sys.stderr)
         sys.exit(2)
 
 

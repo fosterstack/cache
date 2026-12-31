@@ -45,7 +45,6 @@ ALLOW_FILES=(
   'bin/vex-forms.py'
   'bin/vex-forms-test.sh'
   'bin/vex-index.py'
-  'bin/release-layout.py'
   'bin/check-version-literals.sh'
   'bin/coverage-gate.sh'
   'bin/rescan-statement.py'
@@ -76,10 +75,9 @@ ALLOW_FILES=(
   'bin/inspector-validate.py'
   'bin/grype-scan.sh'
   # The v0.3.0 release chain, Sign boundary (PR 1): the verifier and
-  # the Sigstore PUBLIC trust material the release policy pins (exact names: a private key never matches)
+  # the public trust material the release policy pins (exact names: a private key never matches)
   'bin/chain-verify.py'
   'bin/chain_common.py'
-  '.github/policy/fulcio-chain.pem'
   '.github/policy/release-key-root.pub'
   '.github/policy/release-key-manifest.sig'
   'test-evidence/witness-real/build-collection.real.txt'
@@ -91,8 +89,6 @@ ALLOW_FILES=(
   'bin/build-archives.py'
   'bin/chain_items.py'
   'bin/chain-check-scripts-fixtures.txt'
-  'bin/chain-known-red.py'
-  'test-evidence/known-red.json'
   # Check: the check scripts and their helpers, the shared acceptance suites.
   'bin/check-fips.sh'
   'bin/check-artifacts.sh'
@@ -116,8 +112,6 @@ ALLOW_FILES=(
   'bin/check-govulncheck.py'
   'tools/govulncheck/go.mod'
   'tools/govulncheck/go.sum'
-  # The rc-proof marker helper (REQ-CHAIN-001-AC6): the one definition of the chain-file set.
-  'bin/chain-bytes-sha.py'
   # Release: the Witness-step scripts, and the post-publish planner.
   'bin/release-verify.sh'
   'bin/release-apks.sh'
@@ -187,14 +181,11 @@ ALLOW_FILES=(
   'build/keys/assembly.rsa.pub'
   'build/keys/assembly.rsa'
   'build/keys/release.rsa.pub'
-  # Build-chain scripts: apk-common, build-apk, assemble-image, release-sign-apks,
-  # sealed-proof, lock-proof (.sh); apk-tool, apk_sections, gen-recipes, go-module-sbom (.py).
+  # Build-chain scripts.
   'bin/apk-common.sh'
   'bin/build-apk.sh'
   'bin/assemble-image.sh'
   'bin/release-sign-apks.sh'
-  'bin/sealed-proof.sh'
-  'bin/lock-proof.sh'
   # The daily Wolfi refresh scripts and the hotfix helper its workflow calls (.github/scripts/).
   '.github/scripts/refresh.sh'
   '.github/scripts/create-hotfix.sh'

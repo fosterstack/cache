@@ -1,3 +1,0 @@
-{
-  "_note": "The one Rekor log key the release chain trusts is pinned in rekor-trusted-root.json: the v1 log https://rekor.sigstore.dev. Fulcio and the timestamp authority are not used."
-}
