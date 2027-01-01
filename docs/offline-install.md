@@ -37,7 +37,7 @@ To check that this key is the one the release names, follow [Check the release k
 
 `sha256sum -c checksums.txt` on its own fails, because you did not download every archive. The `awk` step picks out your archive's line and fails if there is none, so a wrong `BIN`, `VERSION` or `PLATFORM` cannot pass.
 
-**Bring `cosign` too.** It is a single static binary that a fresh air-gapped machine will not have: download it from [sigstore/cosign releases](https://github.com/sigstore/cosign/releases) and carry it across with the rest. Without it, `sha256sum -c` proves only that the archive matches the checksums file you carried in beside it. The signature is what ties that file to us.
+**Bring `cosign` 3.1.4 or later too.** It is a single static binary that a fresh air-gapped machine will not have: download it from [sigstore/cosign releases](https://github.com/sigstore/cosign/releases) and carry it across with the rest. Without it, `sha256sum -c` proves only that the archive matches the checksums file you carried in beside it. The signature is what ties that file to us. <!-- pinned: upstream -->
 
 **Bring `jq` too**, from [jqlang/jq releases](https://github.com/jqlang/jq/releases): step 1 of [Verify again inside the gap](#verify-again-inside-the-gap) uses it. The health check on the install page uses `curl`. If the disconnected machine has no HTTP client, bring one across with the other files.
 
@@ -124,6 +124,8 @@ Set `BIN`, `VERSION` and `PLATFORM` by hand first (for example `VERSION=X.Y.Z`).
 ### 3. Check the container image
 
 Load the saved image into your registry, then check it there. This example uses a registry on this machine at `127.0.0.1:5000`; use the address of yours. Do the same for the FIPS image, with the directory `fscache-X.Y.Z-fips-signed` and the tag `X.Y.Z-fips`.
+
+With cosign 3.1.6 or later, add `--new-bundle-format=false` to the second command. Without it, cosign rejects even a genuine image. <!-- pinned: upstream -->
 
 ```sh
 cosign load --dir fscache-X.Y.Z-signed 127.0.0.1:5000/fscache:X.Y.Z
