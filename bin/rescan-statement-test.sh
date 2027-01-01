@@ -616,11 +616,7 @@ run_with_vex osv-scanner 1 "$(osvrep CVE-2024-51744 v4 v4.5.0)" "$JWT_VEX"
 expect "a Go-module-scoped VEX: a bare package named v4 is not the jwt/v4 module, its finding counts" findings true 1 0
 run_with_vex osv-scanner 1 "$(osvrep CVE-2024-51744 busybox 1.37.0)" "$JWT_VEX"
 expect "a Go-module-scoped VEX: busybox is not the jwt/v4 module, its finding counts" findings true 1 0
-BB_SUB='"subcomponents":[{"@id":"pkg:generic/busybox@1.37.0"}]'
-BB_PRODUCTS="[{\"@id\":\"pkg:oci/cache?repository_url=ghcr.io/fosterstack/cache\",$BB_SUB},"
-BB_PRODUCTS+="{\"@id\":\"pkg:oci/cache-candidates?repository_url=ghcr.io/fosterstack/cache-candidates\",$BB_SUB}]"
-BB_VEX=$D/v/busybox.json
-vexdoc "$BB_VEX" "[$(vex_statement CVE-2025-60876 '[]' not_affected "$BB_PRODUCTS")]"
+BB_VEX=test-evidence/vex-scope/busybox.openvex.json
 run_with_vex osv-scanner 1 "$(osvrep CVE-2025-60876 evil/busybox 1.37.0)" "$BB_VEX"
 expect "a busybox statement: evil/busybox 1.37.0 is NOT busybox (namespace kept, finding counts)" findings true 1 0
 run_with_vex osv-scanner 1 "$(osvrep CVE-2025-60876 busybox 1.37.0)" "$BB_VEX"
