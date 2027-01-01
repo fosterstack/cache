@@ -9,45 +9,24 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"github.com/fosterstack/cache/internal/metadata"
 )
 
-// holdMeta pauses the FIRST Record of one key until release() returns, so a test can order two concurrent
-// same-key Puts exactly: the first has replaced the blob and not yet recorded its size.
-type holdMeta struct {
-	metaStore
-	key     string
-	calls   atomic.Int32
-	reached chan struct{} // closed when the first Record of key is paused
-	release func()
-}
-
-func (h *holdMeta) Record(key string, size int64) error {
-	if key == h.key && h.calls.Add(1) == 1 {
-		close(h.reached)
-		h.release()
-	}
-	return h.metaStore.Record(key, size)
-}
-
-// REQ-STORE-001-AC2: two PUTs of different sizes replace one key concurrently; the first has replaced the blob
-// and is paused before it records its size while the second runs. When both have completed, the index records
-// the size of the bytes now retrievable under the key and the store total equals the sum of the indexed sizes.
-// Without a per-key ordering of replace and record, the first PUT records last and the index keeps 1 byte for
-// a 100-byte blob (a 100-byte cap is then exceeded by a later 99-byte PUT with 199 bytes on disk).
+// REQ-STORE-001-AC2: concurrent PUTs of one key leave the index recording the size of the bytes retrievable under it.
 func TestSameKeyConcurrentPutsKeepIndexEqualToBytes(t *testing.T) {
 	c := newTestCache(t, WithMaxBytes(100))
 	secondDone := make(chan struct{})
-	h := &holdMeta{metaStore: c.meta, key: "k", reached: make(chan struct{})}
-	h.release = func() {
+	p := &pauseRecord{metaStore: c.meta, key: "k", reached: make(chan struct{})}
+	p.release = func() {
 		select {
 		case <-secondDone: // unordered code: the second PUT finished while the first was paused
-		case <-time.After(400 * time.Millisecond): // ordered code: the second PUT waits for the first, so the pause ends by itself
+		case <-time.After(400 * time.Millisecond): // ordered code: the second PUT waits, so the pause ends by itself
 		}
 	}
-	c.meta = h
+	c.meta = p
 	ctx := context.Background()
 
 	var wg sync.WaitGroup
@@ -58,7 +37,7 @@ func TestSameKeyConcurrentPutsKeepIndexEqualToBytes(t *testing.T) {
 			t.Errorf("first Put: %v", err)
 		}
 	}()
-	<-h.reached
+	<-p.reached
 	go func() {
 		defer wg.Done()
 		defer close(secondDone)
@@ -89,12 +68,13 @@ func TestSameKeyConcurrentPutsKeepIndexEqualToBytes(t *testing.T) {
 	}
 }
 
-// REQ-STORE-001-AC2 (repair): a recorded size that differs from the bytes on disk is corrected by reconciliation,
-// counted, and not found again at the next start.
+// REQ-STORE-001-AC2, REQ-STORE-005 (repair): a recorded size that differs from the bytes on disk is corrected by
+// reconciliation, counted, and not found again at the next start.
 func TestReconcileCorrectsRecordedSizeMismatch(t *testing.T) {
 	blobDir, metaPath := t.TempDir(), filepath.Join(t.TempDir(), "meta.db")
 	blobs, meta := openTestStores(t, blobDir, metaPath)
-	c := New(blobs, meta)
+	logger, buf := captureLogger()
+	c := New(blobs, meta, WithLogger(logger))
 	defer func() { _ = c.Close() }()
 	put(t, c, "k", strings.Repeat("x", 100))
 	if err := meta.Record("k", 1); err != nil { // the state a lost same-key race leaves behind
@@ -107,6 +87,10 @@ func TestReconcileCorrectsRecordedSizeMismatch(t *testing.T) {
 	}
 	if st.CorrectedSizes != 1 {
 		t.Fatalf("CorrectedSizes = %d, want 1", st.CorrectedSizes)
+	}
+	line := buf.String()
+	if !strings.Contains(line, "reconciliation complete") || !strings.Contains(line, "corrected_sizes=1") {
+		t.Errorf("reconciliation log lacks corrected_sizes=1:\n%s", line)
 	}
 	if total, _ := meta.TotalSize(); total != 100 {
 		t.Fatalf("total after reconcile = %d, want 100", total)
@@ -137,16 +121,14 @@ func TestReconcileReportsSizeCorrectionFailure(t *testing.T) {
 	}
 }
 
-// pauseRecord holds the FIRST Record of key until release() returns and logs the order of every Record, so a test can pin a Put between its blob
-// replace and its index record.
+// pauseRecord holds the FIRST Record of key until release() returns, so a test can
+// pin a Put between its blob replace and its index record.
 type pauseRecord struct {
 	metaStore
 	key     string
 	calls   atomic.Int32
 	reached chan struct{}
 	release func()
-	mu      sync.Mutex
-	order   []string
 }
 
 func (p *pauseRecord) Record(key string, size int64) error {
@@ -154,13 +136,10 @@ func (p *pauseRecord) Record(key string, size int64) error {
 		close(p.reached)
 		p.release()
 	}
-	p.mu.Lock()
-	p.order = append(p.order, key)
-	p.mu.Unlock()
 	return p.metaStore.Record(key, size)
 }
 
-// bothStoresAgree fails the test unless every indexed key is retrievable at its recorded size, every stored blob is indexed, and the total is the sum.
+// bothStoresAgree fails the test unless the index and the stored blobs agree, sizes and total included.
 func bothStoresAgree(t *testing.T, c *Cache) {
 	t.Helper()
 	entries, err := c.meta.All()
@@ -189,8 +168,7 @@ func bothStoresAgree(t *testing.T, c *Cache) {
 	}
 }
 
-// REQ-STORE-001-AC2 / REQ-EVICT-001-AC1: eviction selects the least recently used key k while a Put of k has replaced the blob and not yet
-// recorded; eviction must not delete the new blob and the old record under it. (Codex A1/B1 on cache#553.)
+// REQ-STORE-001-AC2 / REQ-EVICT-001-AC1: eviction never deletes the new blob of a Put that has not yet recorded it.
 func TestEvictionDoesNotRaceAPutOfTheSameKey(t *testing.T) {
 	c := newTestCache(t, WithMaxBytes(100))
 	ctx := context.Background()
@@ -200,10 +178,9 @@ func TestEvictionDoesNotRaceAPutOfTheSameKey(t *testing.T) {
 	p.release = func() {
 		select {
 		case <-otherDone: // unordered code: eviction ran to the end while the Put of k was paused
-		case <-time.After(400 * time.Millisecond): // ordered code: eviction waits for k's Put, so the pause ends by itself
+		case <-time.After(400 * time.Millisecond): // ordered code: eviction waits for k's Put
 		}
 	}
-	p.calls.Store(0)
 	c.meta = p
 	var wg sync.WaitGroup
 	wg.Add(2)
@@ -228,8 +205,7 @@ func TestEvictionDoesNotRaceAPutOfTheSameKey(t *testing.T) {
 	}
 }
 
-// REQ-STORE-004-AC1: a PUT that overwrites an existing key and whose record step fails leaves the entry absent from BOTH stores, the old record included.
-// (Codex B2 on cache#553.)
+// REQ-STORE-004-AC1: an overwrite whose record step fails leaves the entry absent from BOTH stores.
 func TestFailedOverwriteLeavesNoRecord(t *testing.T) {
 	c := newTestCache(t)
 	put(t, c, "k", "old")
@@ -247,8 +223,7 @@ func TestFailedOverwriteLeavesNoRecord(t *testing.T) {
 	}
 }
 
-// A reader that panics (recovered by the caller) must not leave its key locked: the next Put of the key completes and no lock entry is retained.
-// (Codex B4 on cache#553: the unlock was not deferred.)
+// A reader that panics (recovered by the caller) must not leave its key locked.
 type panicReader struct{}
 
 func (panicReader) Read([]byte) (int, error) { panic("reader failed") }
@@ -277,34 +252,40 @@ func TestPanickingReaderDoesNotLockTheKey(t *testing.T) {
 	}
 }
 
-// Keys that differ only in case can name one blob (a case-insensitive filesystem, REQ-PROTO-003-AC4), so their Puts take ONE lock: the second Record never
-// runs while the first Put is between its blob replace and its record. (Codex A2/B3 on cache#553.)
-func TestCaseAliasedKeysShareOneLock(t *testing.T) {
+// Keys that differ only in case are distinct keys: a PUT of one never waits for a PUT of the other.
+func TestCaseDifferingKeysDoNotWaitForEachOther(t *testing.T) {
 	c := newTestCache(t)
+	ctx := context.Background()
 	secondDone := make(chan struct{})
 	p := &pauseRecord{metaStore: c.meta, key: "Abc", reached: make(chan struct{})}
 	p.release = func() {
 		select {
 		case <-secondDone:
-		case <-time.After(400 * time.Millisecond):
+		case <-time.After(3 * time.Second):
+			t.Error("the Put of abc did not complete while the Put of Abc was inside its index record")
 		}
 	}
 	c.meta = p
 	var wg sync.WaitGroup
 	wg.Add(2)
-	go func() { defer wg.Done(); put(t, c, "Abc", "a") }()
+	go func() {
+		defer wg.Done()
+		if _, err := c.Put(ctx, "Abc", strings.NewReader("a")); err != nil {
+			t.Errorf("Put Abc: %v", err)
+		}
+	}()
 	<-p.reached
-	go func() { defer wg.Done(); defer close(secondDone); put(t, c, "abc", strings.Repeat("b", 100)) }()
+	go func() {
+		defer wg.Done()
+		defer close(secondDone)
+		if _, err := c.Put(ctx, "abc", strings.NewReader("bb")); err != nil {
+			t.Errorf("Put abc: %v", err)
+		}
+	}()
 	wg.Wait()
-	p.mu.Lock()
-	order := strings.Join(p.order, ",")
-	p.mu.Unlock()
-	if order != "Abc,abc" {
-		t.Fatalf("Record order = %s; the aliased Puts ran their record steps out of order (want Abc,abc)", order)
-	}
 }
 
-// evictOne refuses an entry that is gone or no longer the record that was selected, and reports a record it cannot read.
+// evictOne refuses an entry that is gone or changed since it was selected, and reports a record it cannot read.
 func TestEvictOneSkipsChangedAndReportsLookupFailure(t *testing.T) {
 	c := newTestCache(t)
 	put(t, c, "k", "old")
@@ -347,8 +328,7 @@ func (b *blockingReader) Read(p []byte) (int, error) {
 	return 0, io.EOF
 }
 
-// Eviction must never wait on a client's upload: a slow re-PUT of the key eviction selected holds that key's lock for the whole upload, so eviction skips
-// a key whose lock is held (it is being rewritten, hence recent) instead of blocking every capped Put behind evictMu. (Opus on cache#553 round 2.)
+// Eviction must never wait on a client's upload: it skips a key whose lock is held.
 func TestEvictionDoesNotWaitForASlowUploadOfTheSelectedKey(t *testing.T) {
 	c := newTestCache(t, WithMaxBytes(100))
 	ctx := context.Background()
@@ -370,6 +350,61 @@ func TestEvictionDoesNotWaitForASlowUploadOfTheSelectedKey(t *testing.T) {
 		<-slowDone
 		t.Fatal("a capped Put is stuck behind the slow upload of the key eviction selected")
 	}
+	if _, err := c.Stat("new"); err != nil {
+		t.Errorf("the entry just stored was evicted: %v", err)
+	}
+	if _, err := c.Stat("mid"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("Stat mid = %v, want ErrNotFound", err)
+	}
 	close(slow.release)
 	<-slowDone
+}
+
+// REQ-EVICT-001-AC1
+func TestPutKeepsItsEntryWhenNothingElseCanBeEvicted(t *testing.T) {
+	c := newTestCache(t, WithMaxBytes(100))
+	ctx := context.Background()
+	put(t, c, "old", strings.Repeat("a", 60))
+	slow := &blockingReader{started: make(chan struct{}), release: make(chan struct{})}
+	slowDone := make(chan struct{})
+	go func() { defer close(slowDone); _, _ = c.Put(ctx, "old", slow) }()
+	defer func() { close(slow.release); <-slowDone }()
+	<-slow.started
+	put(t, c, "new", strings.Repeat("c", 60))
+	for _, k := range []string{"old", "new"} {
+		if n, err := c.Stat(k); err != nil || n != 60 {
+			t.Errorf("Stat %s = %d, %v; want 60", k, n, err)
+		}
+	}
+	if total, err := c.TotalSize(); err != nil || total != 120 {
+		t.Errorf("TotalSize = %d, %v; want 120 (over the cap: nothing else can be evicted)", total, err)
+	}
+}
+
+func TestFailedOverwriteStillEvictsWhatItsHeldKeyKeptOverTheCap(t *testing.T) {
+	c := newTestCache(t, WithMaxBytes(100))
+	ctx := context.Background()
+	put(t, c, "old", strings.Repeat("a", 60))
+	slow := &blockingReader{started: make(chan struct{}), release: make(chan struct{})}
+	writeFailed := errors.New("upload failed")
+	slowDone := make(chan error, 1)
+	go func() {
+		_, err := c.Put(ctx, "old", io.MultiReader(slow, iotest.ErrReader(writeFailed)))
+		slowDone <- err
+	}()
+	<-slow.started
+	put(t, c, "new", strings.Repeat("c", 60))
+	close(slow.release)
+	if err := <-slowDone; !errors.Is(err, writeFailed) {
+		t.Fatalf("failed overwrite: Put err = %v, want the write's error", err)
+	}
+	if n, err := c.Stat("new"); err != nil || n != 60 {
+		t.Errorf("Stat new = %d, %v; want 60", n, err)
+	}
+	if _, err := c.Stat("old"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("Stat old = %v, want ErrNotFound", err)
+	}
+	if total, err := c.TotalSize(); err != nil || total > 100 {
+		t.Errorf("TotalSize = %d, %v; want at most the 100-byte cap", total, err)
+	}
 }

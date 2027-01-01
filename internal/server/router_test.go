@@ -3,40 +3,20 @@ package server
 import (
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"testing"
 
-	"github.com/fosterstack/cache/internal/blobstore"
 	"github.com/fosterstack/cache/internal/cache"
-	"github.com/fosterstack/cache/internal/metadata"
-	"github.com/fosterstack/cache/internal/metrics"
-	"github.com/prometheus/client_golang/prometheus"
 )
 
 // newTestHandlerWithStore returns the handler AND the cache behind it so a
 // test can prove nothing was stored.
 func newTestHandlerWithStore(t *testing.T, auth Credentials) (http.Handler, *cache.Cache) {
 	t.Helper()
-	blobs, err := blobstore.New(t.TempDir())
-	if err != nil {
-		t.Fatalf("blobstore.New: %v", err)
-	}
-	meta, err := metadata.Open(filepath.Join(t.TempDir(), "meta.db"))
-	if err != nil {
-		t.Fatalf("metadata.Open: %v", err)
-	}
-	c := cache.New(blobs, meta)
-	t.Cleanup(func() {
-		if err := c.Close(); err != nil {
-			t.Errorf("Close: %v", err)
-		}
-	})
-	reg := prometheus.NewRegistry()
-	m := metrics.New(reg)
-	return New(Config{Cache: c, Metrics: m, Registry: reg, Auth: auth, AnonymousLevel: levelFor(auth), MaxBodyBytes: 1 << 20}), c
+	c := newTestCache(t)
+	cfg := Config{Cache: c, Auth: auth, AnonymousLevel: levelFor(auth), MaxBodyBytes: 1 << 20}
+	return newTestServer(t, cfg), c
 }
 
-// noRedirectClient never follows redirects, so a 3xx is observed directly.
 func doReqNoRedirect(t *testing.T, req *http.Request) *http.Response {
 	t.Helper()
 	client := &http.Client{
@@ -76,14 +56,26 @@ func TestMalformedPathsRejectedNoRedirect(t *testing.T) {
 		"/x/%2e%2e/alias",
 		"/x/%2e/alias",
 		"/x/%2f/alias",
+		"/trailing/",
+		"/x%2F%2Falias",
+		"/x%2F..%2Falias",
+		"/x%2F.%2Falias",
+		"/alias%2F",
 	} {
-		req := mustReq(t, http.MethodPut, srv.URL+raw, "payload")
-		resp := doReqNoRedirect(t, req)
-		if resp.StatusCode != http.StatusBadRequest {
-			t.Errorf("PUT %s: status = %d, want 400 (no redirect)", raw, resp.StatusCode)
+		for _, method := range []string{http.MethodPut, http.MethodGet} {
+			resp := doReqNoRedirect(t, mustReq(t, method, srv.URL+raw, "payload"))
+			if resp.StatusCode != http.StatusBadRequest {
+				t.Errorf("%s %s: status = %d, want 400 (no redirect)", method, raw, resp.StatusCode)
+			}
+			if loc := resp.Header.Get("Location"); loc != "" {
+				t.Errorf("%s %s: got redirect to %q; malformed paths must not redirect", method, raw, loc)
+			}
 		}
-		if loc := resp.Header.Get("Location"); loc != "" {
-			t.Errorf("PUT %s: got redirect to %q; malformed paths must not redirect", raw, loc)
+	}
+	for _, method := range []string{http.MethodPut, http.MethodGet} {
+		req := []byte(method + " /x/%zz/y HTTP/1.1\r\nHost: x\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+		if got := (listener{name: "plain"}).rawStatus(t, srv.URL, req); got != http.StatusBadRequest {
+			t.Errorf("%s /x/%%zz/y: status = %d, want 400", method, got)
 		}
 	}
 	if n := mustEntryCount(t, c); n != 0 {
@@ -148,27 +140,20 @@ func TestReservedPathsRefuseWritesUnderAuth(t *testing.T) {
 	}
 }
 
-// rawPathIsMalformed is unexported; unit-test its branches directly,
-// including the ones the front controller cannot route to (the bare root
-// is handled as a reserved path before this is called, and an undecodable
-// escape rarely survives an HTTP client).
-func TestRawPathIsMalformed(t *testing.T) {
-	cases := []struct {
-		path string
-		want bool
-	}{
-		{"/", false},            // bare root: handled as reserved, not here
-		{"/valid/key-1", false}, // ordinary multi-segment key
-		{"/x/../y", true},       // literal ..
-		{"/x/./y", true},        // literal .
-		{"/x//y", true},         // empty segment
-		{"/x/%2e%2e/y", true},   // encoded ..
-		{"/trailing/", true},    // trailing slash -> empty segment
-		{"/x/%zz/y", true},      // undecodable percent-escape
+func TestEncodedSlashBetweenGoodSegmentsIsTheKey(t *testing.T) {
+	h, c := newTestHandlerWithStore(t, Credentials{})
+	srv := httptest.NewServer(h)
+	defer srv.Close()
+
+	put := mustReq(t, http.MethodPut, srv.URL+"/a%2Fb", "payload")
+	if resp := doReqNoRedirect(t, put); resp.StatusCode != http.StatusCreated {
+		t.Fatalf("PUT /a%%2Fb: status = %d, want 201", resp.StatusCode)
 	}
-	for _, tc := range cases {
-		if got := rawPathIsMalformed(tc.path); got != tc.want {
-			t.Errorf("rawPathIsMalformed(%q) = %v, want %v", tc.path, got, tc.want)
-		}
+	resp := doReqNoRedirect(t, mustReq(t, http.MethodGet, srv.URL+"/a/b", ""))
+	if resp.StatusCode != http.StatusOK || readAll(t, resp.Body) != "payload" {
+		t.Errorf("GET /a/b: status = %d, want 200 with the bytes stored as /a%%2Fb", resp.StatusCode)
+	}
+	if n := mustEntryCount(t, c); n != 1 {
+		t.Errorf("store holds %d entries, want 1", n)
 	}
 }

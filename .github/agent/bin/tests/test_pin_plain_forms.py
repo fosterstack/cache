@@ -96,7 +96,6 @@ class GradleWrapperJarOnline(unittest.TestCase):
 
 
 SCRIPTS = ("bin/acceptance-gradle.sh",)
-SYSTEM_TEMP = os.sep + "tmp"   # the directory the script hardcodes
 
 
 class AcceptanceScriptsCheckTheJar(unittest.TestCase):
@@ -109,15 +108,9 @@ class AcceptanceScriptsCheckTheJar(unittest.TestCase):
         os.makedirs(wrap)
         shutil.copy(JAR, wrap)
         os.makedirs(os.path.join(d, "bin"))
-        # The scripts name their scratch files under the system temp directory by absolute name. The copy under test points those names into
-        # the fixture, so a run never touches (or inherits from) the machine's real temp directory.
-        scratch = os.path.join(d, "scratch")
-        os.makedirs(scratch)
-        with open(os.path.join(ROOT, script)) as f:
-            src = f.read().replace(SYSTEM_TEMP + "/", scratch + "/")
-        with open(os.path.join(d, script), "w") as f:
-            f.write(src)
-        shutil.copy(os.path.join(ROOT, "bin/acceptance-err-trap.sh"), os.path.join(d, "bin"))   # the file every acceptance script sources
+        os.makedirs(os.path.join(d, "scratch"))
+        shutil.copy(os.path.join(ROOT, script), os.path.join(d, script))
+        shutil.copy(os.path.join(ROOT, "bin/acceptance-common.sh"), os.path.join(d, "bin"))
         os.makedirs(os.path.join(d, ".github/policy"))
         shutil.copy(JAR_SUM_FILE, os.path.join(d, JAR_SUM_REL))
         if drop_sum:
@@ -148,7 +141,11 @@ class AcceptanceScriptsCheckTheJar(unittest.TestCase):
 
     def run_script(self, script, **kw):
         d, log, shim = self.tree(script, **kw)
-        env = {"PATH": shim + os.pathsep + os.environ.get("PATH", ""), "GITHUB_OUTPUT": os.path.join(d, "out"), "TMPDIR": os.path.join(d, "scratch")}
+        scratch = os.path.join(d, "scratch")
+        env = {"PATH": shim + os.pathsep + os.environ.get("PATH", ""),
+               "GITHUB_OUTPUT": os.path.join(d, "out"),
+               "TMPDIR": scratch,
+               "SCRATCH": scratch}
         r = subprocess.run(["bash", script], cwd=d, env=env, capture_output=True, text=True, timeout=120)
         return r, (os.path.exists(log) and open(log).read() or "")
 

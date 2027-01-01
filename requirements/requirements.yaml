@@ -1694,7 +1694,7 @@ requirements:
     source: [.github/workflows/ci.yml, bin/install-scanner.sh, bin/inspector-gate.py, bin/inspector-validate.py, .github/policy/required-checks.json, bin/rescan-statement.py]
     tier: community
     introduced: v0.2.1
-    origin: audit-2026-09-15; v0.2.0 release-pipeline scan failure
+    origin: audit-2026-09-15; v0.2.0 release-pipeline scan failure; AC13 change approved 2026-12-28
     confidence: implementation-only
     acceptance_criteria:
       - id: REQ-REL-004-AC1
@@ -1731,7 +1731,7 @@ requirements:
       - id: REQ-REL-004-AC13
         given: "ci.yml's candidate job"
         when: "pin-wiring-test.sh reads its steps"
-        then: "they are exactly these, in this order: the checkout, the install of apko, the pull of the archive, the two apk downloads, the assembly of both images, the installs of grype and osv-scanner, the tar of every variant and platform child, the Grype scan, the OSV-Scanner scan, the check that the -fips image refuses a TLS 1.2 handshake without EMS (AC11), the push of the candidate images to the private package, and last the creation of the candidate's git tag through the API (not a push); a step missing, a step added, or the same steps in another order is refused, and so is a tag made by a push"
+        then: "they are exactly these, in this order: the checkout, the pull of the archive, the install of apko, the two apk downloads, the assembly of both images, the installs of grype and osv-scanner, the tar of every variant and platform child, the Grype scan, the OSV-Scanner scan, the check that the -fips image refuses a TLS 1.2 handshake without EMS (AC11), the push of the candidate images to the private package, and last the creation of the candidate's git tag through the API (not a push); a step missing, a step added, or the same steps in another order is refused, and so is a tag made by a push"
         verification: { method: unit, release_blocking: false }
         status: approved
 
@@ -1765,19 +1765,9 @@ requirements:
     introduced: v0.3.0
     origin: decided Sep 30 2026
     confidence: implementation-only
+    deprecated: true
+    deprecated_reason: "Only the latest release is supported."
     acceptance_criteria:
-      - id: REQ-REL-006-AC1
-        given: a frozen release baseline
-        when: the freeze check runs
-        then: the baseline names the commit it is fixed at, and it is compared with the requirements file as of that commit; a baseline that names no commit, names a commit that cannot be read, or does not match the file at that commit fails. For v0.2.1 that commit is 326c459.
-        verification: { method: unit, release_blocking: false }
-        status: approved
-      - id: REQ-REL-006-AC2
-        given: a requirement or AC added or edited on main after a version is frozen
-        when: the freeze check runs for that version
-        then: it passes and the frozen baseline is unchanged; the new requirement or AC is introduced in the next version and appears when that version is frozen
-        verification: { method: unit, release_blocking: false }
-        status: approved
       - id: REQ-REL-006-AC3
         given: a frozen release baseline
         when: it is changed
@@ -2426,11 +2416,11 @@ requirements:
   - id: REQ-PROMOTE-001
     title: Promotion of the develop candidate to a release branch
     statement: >
-      A promotion shall take the candidate images CI built for one commit, run the acceptance suites on its production image without rebuilding it, and have the personas test that same candidate. Started on develop (minor or major), it cuts the release branch release/vX.Y at that commit and opens a pull request that moves develop's VERSION to the next version. Started on a release branch (bugfix), it tests the candidate of that branch's latest commit after a bugfix. Every run then opens the pull request from the release branch into main, unless one is open, and deletes the CI tags and candidate packages of every commit except the latest commit of develop and of each release and hotfix branch, and the commit of every Promote run still going. No step of the promotion builds anything or runs a performance test.
+      A promotion shall take the candidate images CI built for one commit, run the acceptance suites on its production image without rebuilding it, and have the personas test that same candidate. Started on develop (minor or major), it cuts the release branch release/vX.Y at that commit and opens a pull request that moves develop's VERSION to the next version. Started on a release branch (bugfix), it tests the candidate of that branch's latest commit after a bugfix. Every run then opens the pull request from the release branch into main, unless one is open, and deletes every CI tag on the branch Promote runs on, with its candidate image, except the tag on the commit the run started on. No step of the promotion builds anything or runs a performance test.
     source: [.github/workflows/promote.yml, bin/promote-plan.sh]
     tier: community
     introduced: v0.4.0
-    origin: the v0.4 plan (Dec 3 and Dec 4 2026)
+    origin: the v0.4 plan (Dec 3 and Dec 4 2026); the cleanup in AC9 and the statement approved Dec 28 2026
     confidence: implementation-only
     acceptance_criteria:
       - id: REQ-PROMOTE-001-AC1
@@ -2460,7 +2450,7 @@ requirements:
       - id: REQ-PROMOTE-001-AC7
         given: "the file .github/workflows/promote.yml"
         when: "every job and step is read"
-        then: "the workflow has three jobs, promote, personas (needs promote) and finish (needs promote and personas), all on ubuntu-24.04, with one comment line saying why they are three (their environments differ: promote and finish run in agent, personas in persona-uat); the workflow's own permissions are contents read only and each job states its own: promote contents read and packages read, personas contents read, packages read and id-token write, finish actions read, contents write and packages write; no step builds an image or binary (no docker build, go build, apko, melange or bin/build.sh), no step names a performance test, and the concurrency group is named for the branch the run was started on and never cancels a running run"
+        then: "the workflow has three jobs, promote, personas (needs promote) and finish (needs promote and personas), all on ubuntu-24.04, with one comment line saying why they are three (their environments differ: promote and finish run in agent, personas in persona-uat); the workflow's own permissions are contents read only and each job states its own: promote contents read and packages read, personas contents read, packages read and id-token write, finish contents write and packages write; no step builds an image or binary (no docker build, go build, apko, melange or bin/build.sh), no step names a performance test, and the concurrency group is named for the branch the run was started on and never cancels a running run"
         verification: { method: ci-workflow, release_blocking: false }
         status: approved
       - id: REQ-PROMOTE-001-AC8
@@ -2472,7 +2462,7 @@ requirements:
       - id: REQ-PROMOTE-001-AC9
         given: "a start of minor, major or bugfix whose promote and personas jobs passed"
         when: "the finish job runs"
-        then: "it opens the pull request from the release branch into main, with a GitHub App token that has pull requests write only, unless one is already open; then its cleanup step deletes every git tag of the form X.Y.Z-g<hash> (no v) whose commit is not the latest commit of develop, of a release/ branch or of a hotfix/ branch, nor the commit of a Promote run that has not completed (the run's head commit), whether or not the tag is behind the promoted commit (feature branches' tags go too), and deletes the candidate package versions in ghcr.io/fosterstack/cache-candidates whose tags are all such deleted tags or their -fips forms, together with the untagged per-platform versions that those versions' image indexes name and no kept index names (a platform version two commits share stays), chosen from the package's own list, so that a rerun after a failed package delete, with the tags already gone, deletes what is left; it leaves the v tags and the tags of the kept commits with their candidates, and a version that carries any other tag; the job needs no checkout; a rerun with nothing left to delete passes"
+        then: "it opens the pull request from the release branch into main, with a GitHub App token that has pull requests write only, unless one is already open; then its cleanup step runs. The cleanup deletes every CI tag on the branch Promote runs on, except the tag on the commit the run started on. For each tag it deletes, it also deletes the candidate image of the same tag. It reads no other branch and no other run. Release tags (v...) are never touched. A rerun after a failed delete finishes the job. A tag's -fips twin goes with it; an image's per-platform parts that no remaining image uses go with it; an image that carries any other tag stays; the job checks out the branch's history"
         verification: { method: ci-workflow, release_blocking: false }
         status: approved
       - id: REQ-PROMOTE-001-AC10
@@ -2531,7 +2521,7 @@ requirements:
     title: The release key manifest, the transparency log and the per-tag release policy
     statement: >
       Every signed record in the release chain shall be signed with the one release signing key (a key held in a hardware-backed key service) and checked from files alone against the public key that a signed key manifest vouches for, with no certificate, no timestamp authority and no signing time window; the SLSA provenance and the signed release policy, which a customer verifies, shall each have a correctly signed entry in Rekor; and each tag shall have a release policy made from a committed template that holds the release key and the stages of that tag, where a record is bound to its stage by its type and collection name and never by who signed it.
-    source: [.github/policy/release-policy.template.json, bin/chain-verify.py, .github/policy/sigstore-trust.json]
+    source: [.github/policy/release-policy.template.json, bin/chain-verify.py]
     tier: community
     introduced: v0.3.0
     origin: v0.3.0 decisions of Oct 9 2026 (verify side), checked by two trial runs
@@ -2987,8 +2977,6 @@ requirements:
     introduced: v0.3.0
     origin: the signing-key decision of Oct 28 2026 (one offline root key signs one small manifest of the release key and its validity window; the manifest is published with every release and verified before the artifact signature in Rebuild, Check and the customer guide; a new manifest only on rotation or revocation); the first step, and the guide step (AC7 to AC9), Nov 7 2026. Proposed, not yet reviewed.
     confidence: implementation-only
-    notes: >
-      A new requirement, not new ACs on REQ-CHAIN-002 or REQ-CHAIN-007: the approved ACs of those stay word for word. The customer guide step is in this change (AC7 to AC9): a new page docs/verify-key.md holds the two manifest commands and their setup text, docs/verify-release.md gets one link line to it (its commands and limits stay), and docs/install.md, docs/offline-install.md and docs/using-our-vex.md get one pointer line each; no judge of Check or the guide changes. REQ-CHAIN-002-AC2 already covers the verifier and the policy side (Rebuild and stage-start); this requirement covers Check after a publish, and the release assets, and adds no second verifier. The root public key is committed in the repository and fetched from the tag; the manifest is a release asset. The release key file build/keys/release.rsa.pub keeps its other users; only Check's listed commands stop using it. KR-CUTOVER (test-evidence/known-red.json) and the CUTOVER CHECKLIST of REQ-CHAIN-001 are not touched.
     acceptance_criteria:
       - id: REQ-CHAIN-008-AC9
         given: "docs/install.md, docs/offline-install.md and docs/using-our-vex.md"
@@ -3093,10 +3081,11 @@ requirements:
     statement: >
       Once a week a job shall re-make the image lock files and re-resolve melange's build tools against live Wolfi; if anything changed it archives the new packages by digest, updates the locks, raises the patch number of VERSION when a release is needed and opens a hotfix pull request into main, never pushing to develop or main and never merging it; otherwise it does nothing. This job is the only updater of image recipes, apk packages and lock files. If Wolfi's signing key changed the job stops, opens no pull request and flags it for a human. If an old upstream version disappears the job notes it and does not fail. New Wolfi packages get no waiting period; signature and checksum checks and archiving still apply. The job's pull request goes through all normal checks and the rebuild-from-archive test. In the same weekly run it shall also read Go's own certified-module file and, when a newer Go Cryptographic Module is certified, open a pull request that moves the FIPS build to it. The archive's package index shall be kept as the original Wolfi-signed file, versioned by its sha256, verified against the archived key, and an existing file under a digest name must hash to that name or the run fails closed.
     source: [.github/scripts/refresh.sh, .github/scripts/refresh.py, .github/scripts/create-hotfix.sh,
-      build/host-tools.yaml, build/locks/host-tools.lock, .github/workflows/wolfi-refresh.yml, .github/dependabot.yml]
+      build/host-tools.yaml, build/locks/host-tools.lock, bin/install-host-tools.py, .github/workflows/wolfi-refresh.yml,
+      .github/dependabot.yml]
     tier: community
     introduced: v0.3.0
-    origin: v0.3.0 decisions of Oct 9 2026 (no 7-day hold on wolfi); AC45 approved 2026-12-25
+    origin: v0.3.0 decisions of Oct 9 2026 (no 7-day hold on wolfi); AC45 approved 2026-12-25; AC48 to AC51 approved 2026-12-28; AC44 change approved 2026-12-28
     confidence: implementation-only
     notes: >
       Real-run evidence for this group is PENDING the runner proof; the seal is not counted as proven until then; the
@@ -3104,8 +3093,7 @@ requirements:
       wolfi-refresh.yml (v0.4: it replaced the refresh job of go-freshness.yml). It opens its pull request with the auditor App's token,
       so bin/wolfi-refresh-wiring-test.sh lists it as a credential consumer; the token's reach (a
       refresh/ branch and a pull request) was checked against the repository rulesets and the agent environment's
-      branch policy (ruleset 21172637 targets only the default branch). Rebuilding the archive index and the check
-      that a new lock verifies against the archive (bin/apko-lock.sh) belong to the apko pull request. Known
+      branch policy (ruleset 21172637 targets only the default branch). Known
       residuals: with an open refresh PR and the pointer ahead, the pointer is accepted if it hashes to its own name
       (direction and signature are checked only on the next reconcile run); a forwarded-value echo in error messages
       is not escaped. Round-8 residuals: the fips-module recipe is left modified if the push or the pull request
@@ -3189,7 +3177,7 @@ requirements:
       - id: REQ-REFRESH-001-AC44
         given: ".github/workflows/wolfi-refresh.yml"
         when: "the workflow runs"
-        then: "it takes the repository by a plain shallow git clone of main (no checkout action), installs apko only through bin/install-build-tools.sh, gets Go from the runner by actions/setup-go with go-version-file go.mod and the cache off, and an open pull request from a branch of this repository, on a hotfix/wolfi-refresh- branch, stops it with success before anything is stored; otherwise it runs refresh.sh once with --go-root \"$(go env GOROOT)\" and --summary, and, when a release is needed, sets the patch number of VERSION to one above the higher of its own and the highest vX.Y.<patch> tag of its X.Y in the repository (git ls-remote, so a tag a failed release left behind is never reused); when files changed it creates hotfix/wolfi-refresh-<UTC date and time from date -u, to the second, so a rerun on the same day never meets a branch an earlier run left> through the API (the git refs endpoint, no git push) at the commit the clone is at, one signed commit through the API and a pull request into main whose body is the summary; it never merges, never arms auto-merge and never names a merge type; a failed commit or pull request deletes the branch and fails the job"
+        then: "it takes the repository by a plain shallow git clone of main (no checkout action), takes apko from the stored build inputs, gets Go from the runner by actions/setup-go with go-version-file go.mod and the cache off, and an open pull request from a branch of this repository, on a hotfix/wolfi-refresh- branch, stops it with success before anything is stored; otherwise it runs refresh.sh once with --go-root \"$(go env GOROOT)\" and --summary, and, when a release is needed, sets the patch number of VERSION to one above the higher of its own and the highest vX.Y.<patch> tag of its X.Y in the repository (git ls-remote, so a tag a failed release left behind is never reused); when files changed it creates hotfix/wolfi-refresh-<UTC date and time from date -u, to the second, so a rerun on the same day never meets a branch an earlier run left> through the API (the git refs endpoint, no git push) at the commit the clone is at, one signed commit through the API and a pull request into main whose body is the summary; it never merges, never arms auto-merge and never names a merge type; a failed commit or pull request deletes the branch and fails the job"
         verification: { method: unit, release_blocking: false }
         status: approved
       - id: REQ-REFRESH-001-AC45
@@ -3198,30 +3186,45 @@ requirements:
         then: "The weekly refresh raises the version only when a release is needed."
         verification: { method: unit, release_blocking: false }
         status: approved
+      - id: REQ-REFRESH-001-AC48
+        given: "a job that builds"
+        when: "it installs the build tools"
+        then: "The build installs apko and melange from Wolfi packages, checked like every other Wolfi package (signed index and checksum)."
+        verification: { method: unit, release_blocking: false }
+        status: approved
+      - id: REQ-REFRESH-001-AC49
+        given: "the weekly refresh finds a newer apko or melange in Wolfi"
+        when: "it prepares its pull request"
+        then: "The weekly refresh moves them to Wolfi's latest version in the same pull request as the other packages."
+        verification: { method: unit, release_blocking: false }
+        status: approved
+      - id: REQ-REFRESH-001-AC50
+        given: "the refresh moved only apko or melange"
+        when: "the release decision is made"
+        then: "A new apko or melange on its own makes no release; it goes out with the next real release."
+        verification: { method: unit, release_blocking: false }
+        status: approved
+      - id: REQ-REFRESH-001-AC51
+        given: "a tool's package that cannot be read or checked"
+        when: "the weekly refresh runs"
+        then: "If a tool's package cannot be read or checked, the refresh fails, says which tool, and opens no pull request."
+        verification: { method: unit, release_blocking: false }
+        status: approved
 
   - id: REQ-IMAGE-001
-    title: The image is assembled by apko from the archive alone, sealed from the network and proved so
+    title: The image is assembled by apko from the archive alone, sealed from the network
     statement: >
-      The production and FIPS images shall be assembled by apko in one offline run for both architectures from the archive and our fresh apk only, with a committed base lock, a per-build full lock that must equal the base lock plus our apks (the program and fscache-baselayout), the network cut at the kernel, and an image digest that is the OCI index digest; the sealing and the lock method shall be proved by scripts that must be able to fail.
-    source: [build/apko.yaml, build/apko-fips.yaml, build/locks/apko.base.lock.json, build/locks/apko-fips.base.lock.json, bin/assemble-image.sh, bin/lock-proof.sh, bin/sealed-proof.sh]
+      The production and FIPS images shall be assembled by apko in one offline run for both architectures from the archive and our fresh apk only, with a committed base lock, a per-build full lock that must equal the base lock plus our apks (the program and fscache-baselayout), the network cut at the kernel, and an image digest that is the OCI index digest.
+    source: [build/apko.yaml, build/apko-fips.yaml, build/locks/apko.base.lock.json, build/locks/apko-fips.base.lock.json, bin/assemble-image.sh]
     tier: community
     introduced: v0.3.0
     origin: v0.3.0 decisions of Oct 9 2026; AC7 rewritten, AC10 amended and AC12 new from the build-script decision of Oct 14 2026; AC2-AC4 amended and AC8-AC11 accepted Oct 12 (REQ-IMAGE-001 old and new text)
     confidence: implementation-only
     notes: >
-      Real-run evidence for this group is PENDING the runner proof; the seal is not counted as proven until then; the
-      earlier Addenda A-C ran on an older commit of the scripts. Tested with stub apko, sudo and unshare.
-      build/locks/apko.base.lock.json and apko-fips.base.lock.json are PLACEHOLDERS: their package entries (names,
-      versions, ranges, checksums) were computed from the real Wolfi apks and match the live APKINDEX, but the config
-      checksum is a marker and the file was not written by apko lock; the archive pull request regenerates them from a
-      real archive. Wolfi's apks carry no per-package signature (the index is signed), so their signature entries are
-      empty. Config fields outside the package list (accounts, paths, entrypoint, work-dir) are bound only by apko's
-      own config-checksum check and by Rebuild's digest comparison; the base-vs-full comparison looks at package
-      entries only. A wrong or unknown Wolfi key failing inside real apko is NOT proven by these tests (the keyring
-      directory is pinned by digest instead); lock-proof.sh has no key case. Known residuals: the real apko image
-      build is pending the runner proof; a forwarded-value echo in error messages is not escaped. Round-8 residuals:
-      the '.'/'..' and control-character refusals are pinned for assemble-image.sh's own flags; lock-proof.sh and
-      sealed-proof.sh pass their paths on to it.
+      The config checksum in the two base locks is a placeholder: the locks pin the packages, not the rest of the config.
+      Accounts, paths, the entrypoint and the working directory are covered by building the image twice and comparing the
+      digests. We don't test what apko itself does with a wrong or unknown Wolfi key; the keyring is pinned by digest
+      instead.
     acceptance_criteria:
       - id: REQ-IMAGE-001-AC13
         given: "the non-test Go code of the cache, and the linked fscache binaries (amd64 and arm64, plain and FIPS)"

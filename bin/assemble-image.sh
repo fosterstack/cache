@@ -9,7 +9,6 @@ set -euo pipefail
 PY3=/usr/bin/python3                 # TEST-SUBST
 SUDO=/usr/bin/sudo                   # TEST-SUBST
 UNSHARE=/usr/bin/unshare             # TEST-SUBST
-BASHBIN=/bin/bash                    # TEST-SUBST
 APKO=/usr/local/bin/apko             # TEST-SUBST (the chain installs it there)
 ENVBIN=/usr/bin/env                  # TEST-SUBST
 WORKDIR=/work                        # TEST-SUBST (the fixed path the config and the locks name)
@@ -22,14 +21,11 @@ root=$PWD
   && [ "$9" = --keyring-dir ] && [ "${11}" = --out ] \
   || { echo "assemble-image.sh: unknown argument or missing value" >&2; exit 2; }
 variant=$2; version=$4; archive=$6; melrepo=$8; keydir=${10}; out=${12}
-render=   # empty: a private temporary directory (the test copy sets its own)
 [ "$variant" = production ] || [ "$variant" = fips ] \
   || { echo "assemble-image.sh: --variant must be production or fips" >&2; exit 2; }
 # the version grammar first, with the shell alone: a bad --version is refused before any tool, python included
-# accepts: X.Y.Z or X.Y.Z-rcN (numbers without leading zeros), or the snapshot 0.0.0-rc.1
-# refuses: 0.3 (two numbers), 01.2.3 (a leading zero), 0.3.0-rc.1 (a dot in the suffix), v0.3.0 (a leading v)
-[[ $version =~ ^(0|[1-9][0-9]*)[.](0|[1-9][0-9]*)[.](0|[1-9][0-9]*)(-rc[1-9][0-9]*)?$ \
-  || $version = 0.0.0-rc.1 ]] \
+. bin/apk-common.sh
+apkver=$(apk_version "$version") \
   || { echo "assemble-image.sh: --version must be X.Y.Z or X.Y.Z-rcN" \
     "or the snapshot version 0.0.0-rc.1 (numbers without leading zeros; not '$version')" >&2; exit 2; }
 # accepts: the 40 lowercase hex digits of the commit the image is built from
@@ -41,7 +37,7 @@ case $variant in
   fips) pkg=fscache-fips config=build/apko-fips.yaml baselock=build/locks/apko-fips.base.lock.json ;;
 esac
 # a symlink as a ROOT (archive, melange repo, keyring directory, out) is refused: copies and writes would go through it
-"$PY3" -I -B bin/oci-digest.py check-roots "$archive" "$melrepo" "$keydir" "$out" "$render"
+"$PY3" -I -B bin/oci-digest.py check-roots "$archive" "$melrepo" "$keydir" "$out"
 # absolute paths from here on: the sealed calls run with the render directory as their working directory
 # a name that is not a directory stays as typed: check-inputs refuses it with its own words (an address, a file)
 [ ! -d "$archive" ] || archive=$(realpath -- "$archive")
@@ -49,9 +45,6 @@ esac
 [ ! -d "$keydir" ] || keydir=$(realpath -- "$keydir")
 baselock=$(realpath -- "$baselock")
 config=$(realpath -- "$config")
-[ -z "$render" ] || render=$(realpath -m -- "$render")   # -m: prepare-render makes it, parents too
-apkver=${version/-rc/_rc}   # 0.3.0-rc1 -> 0.3.0_rc1, 0.0.0-rc.1 -> 0.0.0_rc1
-apkver=${apkver/_rc./_rc}
 # accepts: 1 to 12 digits, the commit time
 # refuses: an empty value, 1.5 (not only digits), 1234567890123 (13 digits)
 epoch=${SOURCE_DATE_EPOCH:-}
@@ -60,7 +53,6 @@ case $epoch in ''|*[!0-9]*) epoch= ;; esac
   || { echo "assemble-image.sh: SOURCE_DATE_EPOCH must hold digits (the commit time, at most 12 digits)" >&2; exit 2; }
 build_date=$(date -u -d "@$epoch" +%Y-%m-%dT%H:%M:%SZ)
 "$PY3" -I -B bin/oci-digest.py check-inputs "$archive" "$melrepo" "$keydir" "$config" "$baselock"
-"$PY3" -I -B bin/oci-digest.py check-config "$config" || exit 2
 # the keyring directory is pinned by digest: exactly the two recorded keys, with the recorded bytes
 keyrec=build/locks/archive-keys.sha256
 [ -f "$keyrec" ] || { echo "assemble-image.sh: the key record $keyrec is missing:" \
@@ -71,8 +63,7 @@ keyrec=build/locks/archive-keys.sha256
 idxrec=build/locks/archive-index.sha256
 [ -f "$idxrec" ] || { echo "assemble-image.sh: the index record $idxrec is missing:" \
   "cannot tell which package index the archive must hold" >&2; exit 2; }
-"$PY3" -I -B bin/oci-digest.py check-index "$idxrec" "$archive" >/dev/null || exit 2
-"$BASHBIN" bin/apko-lock.sh verify-archive --lock "$baselock" --archive "$archive" --index-record "$idxrec" \
+"$PY3" -I -B bin/apko-lock-check.py verify-archive --lock "$baselock" --archive "$archive" --index-record "$idxrec" \
   || { echo "assemble-image.sh: the archive does not satisfy the base lock $baselock (see above)" >&2; exit 2; }
 "$PY3" -I -B bin/oci-digest.py check-melrepo "$melrepo" "$pkg" "$apkver"
 "$PY3" -I -B bin/oci-digest.py check-melrepo "$melrepo" fscache-baselayout "$apkver"
@@ -83,7 +74,8 @@ lock=$workdir/.assemble.lock
 tmp=$(mktemp -d)
 made=()
 trap 'rm -rf "$tmp" 2>/dev/null || "$SUDO" rm -rf "$tmp" >/dev/null 2>&1 || true' EXIT
-rdir=$("$PY3" -I -B bin/oci-digest.py prepare-render "$render" "$tmp")
+rdir=$tmp/render
+mkdir "$rdir"
 rendered=$rdir/$(basename "$config")
 "$PY3" -I -B bin/oci-digest.py render-config "$config" "$rendered" "$apkver" "$version" "$FSCACHE_REVISION" \
   || { echo "assemble-image.sh: cannot render the config $config" >&2; exit 1; }
@@ -140,13 +132,13 @@ cat "$tmp/apko.err" >&2
 apko_verdict lock
 
 # ---- 4. the full lock must be the base lock plus our apk ----
-"$BASHBIN" bin/apko-lock.sh compare "$baselock" "$full" --apk "$pkg,fscache-baselayout" \
+"$PY3" -I -B bin/apko-lock-check.py compare "$baselock" "$full" --apk "$pkg,fscache-baselayout" \
   || { echo "assemble-image.sh: the full lock's package entries differ from the base lock (see above);" \
     "not building" >&2; exit 2; }
-"$BASHBIN" bin/apko-lock.sh arch-check "$full" \
+"$PY3" -I -B bin/apko-lock-check.py arch-check "$full" \
   || { echo "assemble-image.sh: the full lock resolves different versions per architecture (see above);" \
     "not building" >&2; exit 2; }
-"$BASHBIN" bin/apko-lock.sh verify-archive --lock "$full" --archive "$archive" --melange-repo "$melrepo" \
+"$PY3" -I -B bin/apko-lock-check.py verify-archive --lock "$full" --archive "$archive" --melange-repo "$melrepo" \
   --index-record "$idxrec" \
   || { echo "assemble-image.sh: the full lock does not verify against the archive and the melange repository" \
     "(see above)" >&2; exit 2; }

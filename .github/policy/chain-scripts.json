@@ -41,36 +41,30 @@
       "reason": "reads the archive pointer and verifies the archive artifact and each file's sha256 and size against it (run by bin/archive-pull.sh)"
     },
     {
-      "path": "bin/install-host-bwrap.py",
+      "path": "bin/install-host-tools.py",
       "tools": [
         "at",
         "tar"
       ],
       "runs": [],
       "signs": false,
-      "reason": "the apk jobs' host-tools step: unpacks bubblewrap and what it needs from the archive just pulled (the packages build/locks/host-tools.lock names, checked against the datahash of each apk) into host-tools/ and writes the bwrap wrapper melange's bubblewrap runner calls; no network, no package manager, no sudo, no other program (REQ-CHAIN-004-AC17); the listed tools are words in its messages and comments that the text scan over-reports (the script starts no program: the archive format is read with the Python library)",
-      "exceptions": [
-        {
-          "rule": "script-name",
-          "text": "apk-tool.py",
-          "why": "a comment naming the script; prose, never run from here"
-        }
-      ]
+      "reason": "the build jobs' host-tools step: unpacks apko, melange, bubblewrap and what they need (the packages build/locks/host-tools.lock names) from the archive the pull step verified into host-tools/ and writes the bwrap wrapper melange's bubblewrap runner calls; no network, no package manager, no sudo, no other program (REQ-CHAIN-004-AC17); the listed tools are words in its messages and comments that the text scan over-reports",
+      "exceptions": []
     },
     {
       "path": "bin/chain-verify.py",
       "tools": [
         "make",
         "at",
-        "exec",
         "git",
-        "aws",
         "timeout"
       ],
-      "runs": [],
+      "runs": [
+        "bin/cosign-sign.sh"
+      ],
       "signs": "provenance",
       "sign_subcommand": "sign",
-      "reason": "the verifier; its `sign` subcommand is the provenance signer (it checks Build's record, then has the DSSE kind of kms-sign sign the provenance statement once (the aws CLI its caller names, KMS signing with the algorithm named, one dsse Rekor entry)); listed tools are subcommand and message words the text scan over-reports, not commands it runs; `exec` is the Python builtin that runs the helper modules' hashed source in load_sibling, not a shell exec; `git` is the name of Witness's git attestor and the prefix of the commit subject that sign-records reads, never a command it runs; `aws` is the aws CLI that the kms-sign subcommand runs at the fixed path its caller gives (kms get-public-key and kms sign, REQ-BUILDAPK-001-AC7), and `timeout` is the keyword argument of its subprocess and urllib calls, not a command; tool choice for aws: it is the one tool present on the runner image that takes the signing algorithm on the call (kms sign --signing-algorithm; cosign 3.1.3 signs with the first algorithm the key lists), boto3 is absent from the runner's python, and hand-made SigV4 requests would be a longer path with more of our own code; the tool is the pinned aws CLI (bin/install-scanner.sh aws-cli, under RUNNER_TEMP) and each signing caller passes its path with --aws"
+      "reason": "the verifier; its `sign` subcommand is the provenance signer (it checks Build's record, then has cosign sign the provenance statement once through bin/cosign-sign.sh, one dsse Rekor entry); listed tools are subcommand and message words the text scan over-reports, not commands it runs; `git` is the name of Witness's git attestor and the prefix of the commit subject that sign-records reads, never a command it runs; signatures and their Rekor entries are checked by cosign (verify-blob-attestation, offline, against the pinned trusted root), and `timeout` is the keyword argument of its subprocess calls, not a command"
     },
     {
       "path": "bin/install-scanner.sh",
@@ -121,7 +115,7 @@
       "tools": [],
       "runs": [],
       "signs": false,
-      "reason": "imported by chain-verify.py: the refusal, base64, the openssl call, strict JSON and the clock",
+      "reason": "imported by chain-verify.py, chain_items.py and check-bind.py: the refusal, base64, strict JSON, digests and the walk that refuses links",
       "exceptions": [
         {
           "rule": "deny",
@@ -130,48 +124,6 @@
           "why": "the one fixed path of the openssl this module names, on a TEST-SUBST line so the test copy can name another; the cache#770 judge holds the line word for word"
         }
       ]
-    },
-    {
-      "path": "bin/chain-bytes-sha.py",
-      "tools": [
-        "at",
-        "git"
-      ],
-      "runs": [],
-      "signs": false,
-      "reason": "the chain-file set defined once (the release and stage workflows, the listed scripts, the policy files but the marker) and the rc-proof marker's local checks; loaded by chain-verify.py rc-proof (the marker gate of ci.yml); reads git objects with git cat-file and ls-tree, runs no listed script and signs nothing; `at` is the word of its `refused at` line"
-    },
-    {
-      "path": "bin/install-build-tools.sh",
-      "tools": [
-        "at",
-        "command",
-        "curl",
-        "find",
-        "tar",
-        "trap"
-      ],
-      "runs": [],
-      "signs": "other",
-      "exceptions": [
-        {
-          "rule": "launcher",
-          "text": "command -v sha256sum >/dev/null 2>&1",
-          "why": "a feature test only: `command -v` prints where sha256sum is and launches nothing; the installer picks sha256sum or shasum for the checksum of the archive it fetched"
-        },
-        {
-          "rule": "script-name",
-          "text": "$(uname -m) in",
-          "why": "the operand of `case $(uname -m) in`: a pattern match on this machine's architecture name (x86_64 or aarch64), never run as a command"
-        },
-        {
-          "rule": "deny",
-          "line": "[ \"$(uname -s)\" = Linux ] || die \"unsupported operating system $(uname -s): the build tools are installed on Linux only\"",
-          "count": 1,
-          "why": "a test command ([ ... ] or [[ ... ]]) on this line holds a quoted substitution or parameter expansion: it is a test, not a subscript (REQ-CHAIN-001-AC1; tool-generated waiver reviewed as one batch in PR 452, every waived line is a real test)"
-        }
-      ],
-      "reason": "installs melange or apko from its exact pinned release (version and sha256 on each tool-and-architecture download line, compared BEFORE unpacking, fixed destination /usr/local/bin); curl downloads the one archive and tar unpacks it; signs nothing (it names no signing tool); run by Build's and Rebuild's jobs right after the Witness and Go installs, with no secret"
     },
     {
       "path": "bin/vex-index.py",
@@ -241,11 +193,10 @@
         "bin/with-aws-token.sh"
       ],
       "signs": "other",
-      "reason": "Sign's signing step for the building jobs' and the Check jobs' Witness records (REQ-CHAIN-005-AC4, REQ-REL-011-AC1): for each payload that chain-verify.py sign-records has already checked and staged, signs the payload with the release KMS key through the one signing function (bin/chain-verify.py sign-record, which checks RELEASE_KMS_KEY_REF and keeps the Rekor entry beside the record), each call run by bin/with-aws-token.sh with a fresh identity token that is removed when the call ends, copies the data files unchanged, then verifies every signed record against the release key; builds nothing and runs no Witness",
+      "reason": "Sign's signing step for the building jobs' and the Check jobs' Witness records (REQ-CHAIN-005-AC4, REQ-REL-011-AC1): for each payload that chain-verify.py sign-records has already checked and staged, signs the payload with the release KMS key through the one signing function (bin/chain-verify.py sign-record, which has cosign sign it and keeps the Rekor entry beside the record), each call run by bin/with-aws-token.sh with a fresh identity token that is removed when the call ends, copies the data files unchanged, then verifies every signed record against the release key; builds nothing and runs no Witness",
       "reads_env": [
         "AWS_ROLE_ARN",
-        "AWS_REGION",
-        "RELEASE_KMS_KEY_REF"
+        "AWS_REGION"
       ]
     },
     {
@@ -314,14 +265,12 @@
         "python3",
         "realpath",
         "sed",
-        "sh",
         "tar",
         "trap"
       ],
       "runs": [
         "bin/check-bind.py",
-        "bin/layout-archive.sh",
-        "bin/loopback-get.sh"
+        "bin/layout-archive.sh"
       ],
       "signs": false,
       "reason": "Check's FIPS check: starts each candidate and reads /statusz (REQ-CHAIN-006-AC6), then takes two TLS 1.2 handshakes with and without the Extended Master Secret (REQ-CHAIN-006-AC19)"
@@ -351,20 +300,7 @@
         "bin/layout-archive.sh"
       ],
       "signs": false,
-      "reason": "Check's acceptance wrapper: runs one shared suite script against the loaded production candidate (REQ-CHAIN-006-AC5)",
-      "exceptions": [
-        {
-          "rule": "script-name",
-          "text": "bin/acceptance-$suite.sh",
-          "why": "the existence test of the suite script the wrapper is about to run (REQ-CHAIN-006-AC5)"
-        },
-        {
-          "rule": "deny",
-          "line": "[ -n \"${JAVA_HOME_25_X64:-}\" ] || fail \"the runner sets no JAVA_HOME_25_X64: the suites run on Java 25\"",
-          "count": 1,
-          "why": "a test command ([ ... ] or [[ ... ]]) on this line holds a quoted substitution or parameter expansion: it is a test, not a subscript (REQ-CHAIN-001-AC1; tool-generated waiver reviewed as one batch in PR 452, every waived line is a real test)"
-        }
-      ]
+      "reason": "Check's acceptance wrapper: runs one shared suite script against the loaded production candidate (REQ-CHAIN-006-AC5)"
     },
     {
       "path": "bin/check-guide.sh",
@@ -425,89 +361,7 @@
       ],
       "runs": [],
       "signs": false,
-      "reason": "the Gradle acceptance suite; Promote runs it through bin/check-acceptance.sh (REQ-CHAIN-006-AC5)",
-      "exceptions": [
-        {
-          "rule": "deny",
-          "line": "if [ \"$(grep -c '' \"$policy\")\" != 1 ] || [ \"$(sed 's/^[0-9a-f]*//' \"$policy\")\" != \"  $jar\" ] ||",
-          "count": 1,
-          "why": "the wrapper-jar check: a test on the output of a substitution, not a compound assignment or an array subscript (REQ-SUP-001-AC32)"
-        },
-        {
-          "rule": "script-name",
-          "text": "./gradlew build --build-cache -PcacheUrl=http://localhost:18095/ --no-daemon --console=plain --info 2>&1",
-          "why": "the sample project's own Gradle wrapper (REQ-CHAIN-006-AC5)"
-        },
-        {
-          "rule": "launcher",
-          "text": "xargs -0 sha256sum > /tmp/cold-outputs.sha256",
-          "why": "hashes the compiled outputs for the cold-versus-warm byte comparison (REQ-GRADLE-001-AC3, REQ-CHAIN-006-AC5)"
-        },
-        {
-          "rule": "script-name",
-          "text": "./gradlew build --build-cache -PcacheUrl=http://localhost:18095/ --no-daemon --console=plain",
-          "why": "the sample project's own Gradle wrapper (REQ-CHAIN-006-AC5)"
-        },
-        {
-          "rule": "launcher",
-          "text": "xargs -0 sha256sum > /tmp/warm-outputs.sha256",
-          "why": "hashes the compiled outputs for the cold-versus-warm byte comparison (REQ-GRADLE-001-AC3, REQ-CHAIN-006-AC5)"
-        },
-        {
-          "rule": "deny",
-          "line": "find . -path '*/build/classes/*' -type f -print0 | sort -z | xargs -0 sha256sum > /tmp/cold-outputs.sha256",
-          "count": 1,
-          "why": "removes build outputs or hashes compiled outputs (REQ-CHAIN-006-AC5)"
-        },
-        {
-          "rule": "deny",
-          "line": "find . -name build -type d -not -path '*/.gradle/*' -exec rm -rf {} +",
-          "count": 1,
-          "why": "removes build outputs or hashes compiled outputs (REQ-CHAIN-006-AC5)"
-        },
-        {
-          "rule": "deny",
-          "line": "find . -path '*/build/classes/*' -type f -print0 | sort -z | xargs -0 sha256sum > /tmp/warm-outputs.sha256",
-          "count": 1,
-          "why": "removes build outputs or hashes compiled outputs (REQ-CHAIN-006-AC5)"
-        },
-        {
-          "rule": "deny",
-          "line": "  if [ -z \"${key}\" ]; then",
-          "count": 1,
-          "why": "a test command ([ ... ] or [[ ... ]]) on this line holds a quoted substitution or parameter expansion: it is a test, not a subscript (REQ-CHAIN-001-AC1; tool-generated waiver reviewed as one batch in PR 452, every waived line is a real test)"
-        },
-        {
-          "rule": "deny",
-          "line": "  [ \"${code}\" = \"200\" ] || { echo \"::error::entry for ${task} (key ${key}) not on the server (HEAD=${code})\" >&2; exit 1; }",
-          "count": 1,
-          "why": "a test command ([ ... ] or [[ ... ]]) on this line holds a quoted substitution or parameter expansion: it is a test, not a subscript (REQ-CHAIN-001-AC1; tool-generated waiver reviewed as one batch in PR 452, every waived line is a real test)"
-        },
-        {
-          "rule": "deny",
-          "line": "[ \"${hits:-0}\" -eq 0 ] || { echo \"::error::cold build had ${hits} hits against an empty cache\" >&2; exit 1; }",
-          "count": 1,
-          "why": "a test command ([ ... ] or [[ ... ]]) on this line holds a quoted substitution or parameter expansion: it is a test, not a subscript (REQ-CHAIN-001-AC1; tool-generated waiver reviewed as one batch in PR 452, every waived line is a real test)"
-        },
-        {
-          "rule": "deny",
-          "line": "[ \"${hits:-0}\" -ge \"${expected}\" ] || { echo \"::error::server saw ${hits:-0} hits, expected at least ${expected}\" >&2; exit 1; }",
-          "count": 1,
-          "why": "a test command ([ ... ] or [[ ... ]]) on this line holds a quoted substitution or parameter expansion: it is a test, not a subscript (REQ-CHAIN-001-AC1; tool-generated waiver reviewed as one batch in PR 452, every waived line is a real test)"
-        },
-        {
-          "rule": "deny",
-          "line": "[ \"${warm_puts:-0}\" -eq \"${cold_puts:-0}\" ] || { echo \"::error::the warm build uploaded new entries - restored outputs must not re-upload\" >&2; exit 1; }",
-          "count": 1,
-          "why": "a test command ([ ... ] or [[ ... ]]) on this line holds a quoted substitution or parameter expansion: it is a test, not a subscript (REQ-CHAIN-001-AC1; tool-generated waiver reviewed as one batch in PR 452, every waived line is a real test); the message text had an em dash, replaced by a hyphen because a waived line must be printable ASCII"
-        },
-        {
-          "rule": "deny",
-          "line": "echo \"warm: hits=${hits:-0} (>= ${expected} required); PUTs cold=${cold_puts:-0} warm-cumulative=${warm_puts:-0} (must be equal)\"",
-          "count": 1,
-          "why": "an echo, die message or fixture line holding = ... ( ... ${ } as plain text: it is a message, not a compound assignment to a builtin (REQ-CHAIN-001-AC1; reviewed line-bound waiver in PR 454, every waived line is message or fixture text)"
-        }
-      ]
+      "reason": "the Gradle acceptance suite; Promote runs it through bin/check-acceptance.sh (REQ-CHAIN-006-AC5)"
     },
     {
       "path": "bin/acceptance-gradle-capped.sh",
@@ -521,110 +375,7 @@
       ],
       "runs": [],
       "signs": false,
-      "reason": "the Gradle capped-size acceptance suite; Promote runs it through bin/check-acceptance.sh (REQ-CHAIN-006-AC5)",
-      "exceptions": [
-        {
-          "rule": "script-name",
-          "text": "./gradlew build --build-cache -PcacheUrl=http://localhost:18096/ --no-daemon --console=plain --info 2>&1",
-          "why": "the sample project's own Gradle wrapper (REQ-CHAIN-006-AC5)"
-        },
-        {
-          "rule": "deny",
-          "line": "if [ \"$(grep -c '' \"$policy\")\" != 1 ] || [ \"$(sed 's/^[0-9a-f]*//' \"$policy\")\" != \"  $jar\" ] ||",
-          "count": 1,
-          "why": "the wrapper-jar check: a test on the output of a substitution, not a compound assignment or an array subscript (REQ-SUP-001-AC32)"
-        },
-        {
-          "rule": "deny",
-          "line": "  find \"/tmp/gradle-capped-${copy}\" -name build -type d -not -path '*/.gradle/*' -exec rm -rf {} +",
-          "count": 1,
-          "why": "removes build outputs or hashes compiled outputs (REQ-CHAIN-006-AC5)"
-        },
-        {
-          "rule": "deny",
-          "line": "find /tmp/gradle-recovery -name build -type d -not -path '*/.gradle/*' -exec rm -rf {} +",
-          "count": 1,
-          "why": "removes build outputs or hashes compiled outputs (REQ-CHAIN-006-AC5)"
-        },
-        {
-          "rule": "deny",
-          "line": "[ -n \"${core_key}\" ] || { echo \"::error::no cache key logged for :core:compileJava in the cold build\" >&2; exit 1; }",
-          "count": 1,
-          "why": "a test command ([ ... ] or [[ ... ]]) on this line holds a quoted substitution or parameter expansion: it is a test, not a subscript (REQ-CHAIN-001-AC1; tool-generated waiver reviewed as one batch in PR 452, every waived line is a real test)"
-        },
-        {
-          "rule": "deny",
-          "line": "[ \"${code}\" = \"200\" ] || { echo \"::error:::core:compileJava (key ${core_key}), uploaded before the 413, must be on the server: HEAD=${code}\" >&2; exit 1; }",
-          "count": 1,
-          "why": "a test command ([ ... ] or [[ ... ]]) on this line holds a quoted substitution or parameter expansion: it is a test, not a subscript (REQ-CHAIN-001-AC1; tool-generated waiver reviewed as one batch in PR 452, every waived line is a real test)"
-        },
-        {
-          "rule": "deny",
-          "line": "[ -n \"${a_key}\" ] || { echo \"::error::no cache key logged for the oversized task :module-a:compileJava\" >&2; exit 1; }",
-          "count": 1,
-          "why": "a test command ([ ... ] or [[ ... ]]) on this line holds a quoted substitution or parameter expansion: it is a test, not a subscript (REQ-CHAIN-001-AC1; tool-generated waiver reviewed as one batch in PR 452, every waived line is a real test)"
-        },
-        {
-          "rule": "deny",
-          "line": "[ \"${rej_key}\" = \"${a_key}\" ] || { echo \"::error::the 413'd entry (${rej_key:-none}) is not :module-a:compileJava's key (${a_key})\" >&2; exit 1; }",
-          "count": 1,
-          "why": "a test command ([ ... ] or [[ ... ]]) on this line holds a quoted substitution or parameter expansion: it is a test, not a subscript (REQ-CHAIN-001-AC1; tool-generated waiver reviewed as one batch in PR 452, every waived line is a real test)"
-        },
-        {
-          "rule": "deny",
-          "line": "[ \"${code}\" = \"404\" ] || { echo \"::error::the oversized :module-a:compileJava key ${a_key} must be absent (rejected, not stored): HEAD=${code}\" >&2; exit 1; }",
-          "count": 1,
-          "why": "a test command ([ ... ] or [[ ... ]]) on this line holds a quoted substitution or parameter expansion: it is a test, not a subscript (REQ-CHAIN-001-AC1; tool-generated waiver reviewed as one batch in PR 452, every waived line is a real test)"
-        },
-        {
-          "rule": "deny",
-          "line": "  [ -n \"${k}\" ] || continue",
-          "count": 1,
-          "why": "a test command ([ ... ] or [[ ... ]]) on this line holds a quoted substitution or parameter expansion: it is a test, not a subscript (REQ-CHAIN-001-AC1; tool-generated waiver reviewed as one batch in PR 452, every waived line is a real test)"
-        },
-        {
-          "rule": "deny",
-          "line": "  [ \"${code}\" = \"404\" ] || { echo \"::error::${t} (key ${k}) ran after the 413 but is on the server (HEAD=${code}) - remote caching should have been disabled\" >&2; exit 1; }",
-          "count": 1,
-          "why": "a test command ([ ... ] or [[ ... ]]) on this line holds a quoted substitution or parameter expansion: it is a test, not a subscript (REQ-CHAIN-001-AC1; tool-generated waiver reviewed as one batch in PR 452, every waived line is a real test)"
-        },
-        {
-          "rule": "deny",
-          "line": "[ \"${post_found}\" -eq 1 ] || { echo \"::error::no post-413 cacheable task key found in the cold log to verify\" >&2; exit 1; }",
-          "count": 1,
-          "why": "a test command ([ ... ] or [[ ... ]]) on this line holds a quoted substitution or parameter expansion: it is a test, not a subscript (REQ-CHAIN-001-AC1; tool-generated waiver reviewed as one batch in PR 452, every waived line is a real test)"
-        },
-        {
-          "rule": "deny",
-          "line": "[ \"${put413:-0}\" -ge 1 ] || { echo \"::error::no PUT was rejected 413 - the oversized output did not exercise the cap\" >&2; exit 1; }",
-          "count": 1,
-          "why": "a test command ([ ... ] or [[ ... ]]) on this line holds a quoted substitution or parameter expansion: it is a test, not a subscript (REQ-CHAIN-001-AC1; tool-generated waiver reviewed as one batch in PR 452, every waived line is a real test)"
-        },
-        {
-          "rule": "deny",
-          "line": "[ \"${put201:-0}\" -ge 1 ] || { echo \"::error::no PUT was stored - a small output before the 413 must still cache\" >&2; exit 1; }",
-          "count": 1,
-          "why": "a test command ([ ... ] or [[ ... ]]) on this line holds a quoted substitution or parameter expansion: it is a test, not a subscript (REQ-CHAIN-001-AC1; tool-generated waiver reviewed as one batch in PR 452, every waived line is a real test)"
-        },
-        {
-          "rule": "deny",
-          "line": "[ \"$code\" = \"404\" ] || { echo \"::error::rejected entry is retrievable (${code}) - it was stored\" >&2; exit 1; }",
-          "count": 1,
-          "why": "a test command ([ ... ] or [[ ... ]]) on this line has a quote or backslash inside its brackets and a substitution or parameter expansion later on the line: it is a test, not a subscript (REQ-CHAIN-001-AC1; tool-generated line-bound waiver reviewed as one batch in PR 452, every waived line is a real test)"
-        },
-        {
-          "rule": "deny",
-          "line": "echo \"capped server (after cold build): 201s=${put201:-0} 413s=${put413:-0}\"",
-          "count": 1,
-          "why": "a comment, echo or case line holding ( ... ${ } as plain text: it is a message or a pattern, not a compound assignment to a builtin (REQ-CHAIN-001-AC1; reviewed line-bound waiver in PR 454, every waived line is comment, message or case-pattern text)"
-        },
-        {
-          "rule": "deny",
-          "line": "      printf '  public static final String D%d = \"%s\";\\n' \"$i\" \\",
-          "count": 1,
-          "why": "a line the data-opener default deny cannot read as code: a comment, a message, a nested substitution (live code in double quotes around single-quoted text), a generated-source printf or a shell continuation holding quoted text with $( or backticks; it is not a compound assignment to a builtin (REQ-CHAIN-001-AC1; reviewed line-bound waiver in PR 454 round 9, every waived line is comment, message or ordinary nested-substitution code)"
-        }
-      ]
+      "reason": "the Gradle capped-size acceptance suite; Promote runs it through bin/check-acceptance.sh (REQ-CHAIN-006-AC5)"
     },
     {
       "path": "bin/acceptance-maven.sh",
@@ -658,6 +409,7 @@
         "awk",
         "bash",
         "command",
+        "curl",
         "docker",
         "env",
         "exec",
@@ -672,90 +424,10 @@
         "wget"
       ],
       "runs": [
-        "bin/analyze-egress-trace.py",
-        "bin/loopback-get.sh"
+        "bin/analyze-egress-trace.py"
       ],
       "signs": false,
-      "reason": "the no-phone-home (egress) acceptance suite; Promote runs it through bin/check-acceptance.sh (REQ-CHAIN-006-AC5)",
-      "exceptions": [
-        {
-          "rule": "script-name",
-          "text": "./configure --disable-mpers LDFLAGS=\"-static -pthread\" >/dev/null",
-          "why": "builds the static strace inside a pinned container from a checksum-verified source tarball, as the old egress stage did (REQ-PRIV-001-AC1, REQ-CHAIN-006-AC5)"
-        },
-        {
-          "rule": "deny",
-          "line": "  docker run --pull=never -d --name \"fscache-cand-${label}\" --net \"container:fscache-net-${label}\" --cap-add=SYS_PTRACE --security-opt seccomp=unconfined --security-opt apparmor=unconfined -v \"$TRACE_BIN\":/trace:ro -v \"$TRACE_OUT\":/out -e FSCACHE_ANONYMOUS_LEVEL=readwrite --entrypoint /trace/strace localhost/fscache-egress-candidate -f -e trace=network -yy -qq -o \"/out/${label}.strace\" \"$CANDIDATE_ENTRYPOINT\" >/dev/null",
-          "count": 1,
-          "why": "docker runs the static strace as the entrypoint of the candidate or of a libc-less proof image (REQ-PRIV-001-AC1, REQ-CHAIN-006-AC5)"
-        },
-        {
-          "rule": "deny",
-          "line": "    make -j\"$(nproc)\" >/dev/null",
-          "count": 1,
-          "why": "builds the static strace inside a pinned container, as the old egress stage did (REQ-PRIV-001-AC1, REQ-CHAIN-006-AC5)"
-        },
-        {
-          "rule": "deny",
-          "line": "  ' || fail \"static strace build failed (checksum mismatch or build error) - failing closed\"",
-          "count": 1,
-          "why": "closes the multi-line sh -c program that builds the static strace inside the pinned container (then fails closed) (REQ-CHAIN-001-AC1: a line that closes a multi-line quote or substitution is refused unless waived here)"
-        },
-        {
-          "rule": "deny",
-          "line": "    }' \"/tmp/${label}.outraw\" > \"/tmp/${label}.ext\"",
-          "count": 1,
-          "why": "closes the multi-line awk program that filters the raw trace (its operands are the raw and ext files) (REQ-CHAIN-001-AC1: a line that closes a multi-line quote or substitution is refused unless waived here)"
-        },
-        {
-          "rule": "deny",
-          "line": "  echo \"${label}: allowed_exact={127.0.0.1, ::1, ${OWN_IP} (self)${OWN_IP6:+, ${OWN_IP6} (self6)}} packet[dns=${dns} non_allowed_outbound=${ext}] syscall[dns=${sdns} non_allowed_attempts=${sext}]\"",
-          "count": 1,
-          "why": "prose inside an echo string: packet[dns=${dns} ...] and syscall[...] are literal text with plain parameter expansions, never evaluated as a subscript (REQ-CHAIN-001-AC1: a subscript NAME[ ... holding a substitution is refused unless waived here)"
-        },
-        {
-          "rule": "deny",
-          "line": "  if [ \"$rc\" -ne 0 ] && [ \"$(cat \"/tmp/${label}.sys.dnscount\")\" = \"0\" ] && [ \"$(cat \"/tmp/${label}.sys.extcount\")\" = \"0\" ]; then",
-          "count": 1,
-          "why": "a test command ([ ... ] or [[ ... ]]) on this line holds a quoted substitution or parameter expansion: it is a test, not a subscript (REQ-CHAIN-001-AC1; tool-generated waiver reviewed as one batch in PR 452, every waived line is a real test)"
-        },
-        {
-          "rule": "deny",
-          "line": "  if [ \"$(cat \"/tmp/${label}.sys.usable\")\" != \"ok\" ]; then",
-          "count": 1,
-          "why": "a test command ([ ... ] or [[ ... ]]) on this line holds a quoted substitution or parameter expansion: it is a test, not a subscript (REQ-CHAIN-001-AC1; tool-generated waiver reviewed as one batch in PR 452, every waived line is a real test)"
-        },
-        {
-          "rule": "deny",
-          "line": "  [ -n \"$STRACE_SHA256\" ] || fail \"STRACE_SHA256 is not pinned; refusing to build the syscall tracer from unverified source (fail closed). Pin the published checksum of strace-${STRACE_VER}.tar.xz.\"",
-          "count": 1,
-          "why": "a test command ([ ... ] or [[ ... ]]) on this line has a quote or backslash inside its brackets and a substitution or parameter expansion later on the line: it is a test, not a subscript (REQ-CHAIN-001-AC1; tool-generated line-bound waiver reviewed as one batch in PR 452, every waived line is a real test)"
-        },
-        {
-          "rule": "deny",
-          "line": "  [ -n \"$own6\" ] && allowed=\"${allowed} ${own6}\"",
-          "count": 1,
-          "why": "a test command ([ ... ] or [[ ... ]]) on this line has a quote or backslash inside its brackets and a substitution or parameter expansion later on the line: it is a test, not a subscript (REQ-CHAIN-001-AC1; tool-generated line-bound waiver reviewed as one batch in PR 452, every waived line is a real test)"
-        },
-        {
-          "rule": "deny",
-          "line": "  [ -s \"$pcap\" ] || { echo \"::error::${label}: capture ${pcap} missing or empty (monitor failure)\" >&2; return 1; }",
-          "count": 1,
-          "why": "a test command ([ ... ] or [[ ... ]]) on this line has a quote or backslash inside its brackets and a substitution or parameter expansion later on the line: it is a test, not a subscript (REQ-CHAIN-001-AC1; tool-generated line-bound waiver reviewed as one batch in PR 452, every waived line is a real test)"
-        },
-        {
-          "rule": "deny",
-          "line": "  [ \"$total\" -gt 0 ] || { echo \"::error::${label}: capture contained zero packets (monitor blind)\" >&2; return 1; }",
-          "count": 1,
-          "why": "a test command ([ ... ] or [[ ... ]]) on this line has a quote or backslash inside its brackets and a substitution or parameter expansion later on the line: it is a test, not a subscript (REQ-CHAIN-001-AC1; tool-generated line-bound waiver reviewed as one batch in PR 452, every waived line is a real test)"
-        },
-        {
-          "rule": "deny",
-          "line": "  [ \"$(docker network inspect -f '{{.Internal}}' \"$n\")\" = true ] \\",
-          "count": 1,
-          "why": "a test command ([ ... ] or [[ ... ]]) on this line holds a quoted substitution: it is a test, not a subscript (the line is one command of the denied-network check)"
-        }
-      ]
+      "reason": "the no-phone-home (egress) acceptance suite; Promote runs it through bin/check-acceptance.sh (REQ-CHAIN-006-AC5)"
     },
     {
       "path": "bin/acceptance-k8s.sh",
@@ -777,23 +449,10 @@
       ],
       "runs": [
         "bin/acceptance-k8s-manifests.py",
-        "bin/acceptance-k8s-smoke.py",
-        "bin/loopback-get.sh"
+        "bin/acceptance-k8s-smoke.py"
       ],
       "signs": false,
-      "reason": "the Kubernetes acceptance suite; Promote runs it through bin/check-acceptance.sh (REQ-CHAIN-006-AC5, AC14)",
-      "exceptions": [
-        {
-          "rule": "script-name",
-          "text": "bash /tmp/pf-forward >/tmp/pf.log 2>&1",
-          "why": "the documented port-forward command that the previous step extracted from docs/kubernetes.md (REQ-DEPLOY-003-AC1)"
-        },
-        {
-          "rule": "script-name",
-          "text": "bash /tmp/smoke-assert",
-          "why": "the documented smoke commands that the previous step extracted from docs/kubernetes.md (REQ-DEPLOY-003-AC1)"
-        }
-      ]
+      "reason": "the Kubernetes acceptance suite; Promote runs it through bin/check-acceptance.sh (REQ-CHAIN-006-AC5, AC14)"
     },
     {
       "path": "bin/acceptance-serve.sh",
@@ -801,22 +460,11 @@
         "curl",
         "docker",
         "env",
-        "realpath",
-        "sh"
+        "realpath"
       ],
-      "runs": [
-        "bin/loopback-get.sh"
-      ],
+      "runs": [],
       "signs": false,
-      "reason": "starts the candidate image under test (REQ-CHAIN-006-AC5)",
-      "exceptions": [
-        {
-          "rule": "deny",
-          "line": "[ -n \"${IMAGE_REF:-}\" ] || { echo \"acceptance-serve: IMAGE_REF is unset\" >&2; exit 2; }",
-          "count": 1,
-          "why": "a test command ([ ... ] or [[ ... ]]) on this line holds a quoted substitution or parameter expansion: it is a test, not a subscript (REQ-CHAIN-001-AC1; tool-generated waiver reviewed as one batch in PR 452, every waived line is a real test)"
-        }
-      ]
+      "reason": "starts the candidate image under test (REQ-CHAIN-006-AC5)"
     },
     {
       "path": "bin/check-guide-plan.py",
@@ -866,7 +514,7 @@
         "bin/acceptance-k8s.sh"
       ],
       "signs": false,
-      "reason": "step 3 of the Kubernetes suite: extracts the documented manifests of docs/kubernetes.md (REQ-CHAIN-006-AC5)"
+      "reason": "step 3 of the Kubernetes suite: extracts the documented manifests and runner pod spec of docs/kubernetes.md (REQ-CHAIN-006-AC5)"
     },
     {
       "path": "bin/acceptance-k8s-smoke.py",
@@ -880,25 +528,10 @@
         "sh"
       ],
       "runs": [
-        "bin/acceptance-k8s.sh",
-        "bin/loopback-get.sh"
+        "bin/acceptance-k8s.sh"
       ],
       "signs": false,
-      "reason": "step 5 of the Kubernetes suite: extracts the documented runner env block and smoke commands (REQ-CHAIN-006-AC5)",
-      "exceptions": [
-        {
-          "rule": "deny",
-          "line": "open(\"/tmp/pf-forward\", \"w\").write(\"#!/usr/bin/env bash\\n\" + pf_cmd + \"\\n\")",
-          "count": 1,
-          "why": "the shebang line of a script the documented commands are written into under /tmp, which the suite then runs (REQ-DEPLOY-003-AC1)"
-        },
-        {
-          "rule": "deny",
-          "line": "lines = [\"#!/usr/bin/env bash\", \"set -euo pipefail\"]",
-          "count": 1,
-          "why": "the shebang line of a script the documented commands are written into under /tmp, which the suite then runs (REQ-DEPLOY-003-AC1)"
-        }
-      ]
+      "reason": "step 5 of the Kubernetes suite: runs the documented port-forward and smoke commands (REQ-CHAIN-006-AC5)"
     },
     {
       "path": "bin/analyze-egress-trace.py",
@@ -937,36 +570,18 @@
       ],
       "runs": [
         "bin/apk-tool.py",
+        "bin/release-common.sh",
         "bin/release-sign-apks.sh"
       ],
       "signs": false,
       "reason": "Release, step release-apks: checks the four apks against the digests Build attested, then calls cache's bin/release-sign-apks.sh with Sign's signatures (release-signed/apks; it holds no key; comparing them with Rebuild's is bin/release-compare.sh's job) and copies each signed apk with its Rekor bundle (REQ-CHAIN-007-AC6); no key file exists and no stored secret is read",
-      "reads_env": [],
-      "exceptions": [
-        {
-          "rule": "deny",
-          "line": "    if [ \"${#files[@]}\" = 0 ]; then echo \"release-apks: no apk found for $variant $arch\" >&2; exit 1; fi",
-          "count": 1,
-          "why": "a test command ([ ... ] or [[ ... ]]) on this line holds a quoted substitution or parameter expansion: it is a test, not a subscript (REQ-CHAIN-001-AC1; tool-generated waiver reviewed as one batch in PR 452, every waived line is a real test)"
-        },
-        {
-          "rule": "deny",
-          "line": "    if [ \"${#files[@]}\" != 1 ]; then echo \"release-apks: ${#files[@]} $variant apks for $arch, Build attested exactly one\" >&2; exit 1; fi",
-          "count": 1,
-          "why": "a test command ([ ... ] or [[ ... ]]) on this line holds a quoted substitution or parameter expansion: it is a test, not a subscript (REQ-CHAIN-001-AC1; tool-generated waiver reviewed as one batch in PR 452, every waived line is a real test)"
-        },
-        {
-          "rule": "deny",
-          "line": "    if [ \"$got\" != \"$want\" ]; then echo \"release-apks: ${files[0]} differs from the digest Build attested for $key ($got, attested $want)\" >&2; exit 1; fi",
-          "count": 1,
-          "why": "a test command ([ ... ] or [[ ... ]]) on this line has a quote or backslash inside its brackets and a substitution or parameter expansion later on the line: it is a test, not a subscript (REQ-CHAIN-001-AC1; tool-generated line-bound waiver reviewed as one batch in PR 452, every waived line is a real test)"
-        }
-      ]
+      "reads_env": []
     },
     {
       "path": "bin/release-publish.sh",
       "tools": [
         "bash",
+        "cosign",
         "crane",
         "skopeo",
         "jq",
@@ -974,11 +589,11 @@
         "trap"
       ],
       "runs": [
-        "bin/release-layout.py",
+        "bin/release-common.sh",
         "bin/release-sign-verify.sh"
       ],
       "signs": false,
-      "reason": "Release, step release-publish: pushes the exact image bytes by digest to ghcr.io and Docker Hub and reads each registry back (REQ-CHAIN-007-AC7, REQ-REL-009-AC11); it signs nothing",
+      "reason": "Release, step release-publish: pushes the exact image bytes by digest to ghcr.io and Docker Hub, reads each registry back, attaches each image signature (cosign attach signature, then cosign verify --key) and only then puts on the tags (REQ-CHAIN-007-AC7, REQ-REL-009-AC11); it signs nothing",
       "reads_env": [
         "DOCKERHUB_USERNAME",
         "DOCKERHUB_TOKEN",
@@ -996,12 +611,6 @@
           "line": "  if [ \"$own\" != \"${pair#*:}\" ]; then echo \"release-publish: images/${pair%%:*} is $own, Build attested ${pair#*:}: refusing to publish it\" >&2; exit 1; fi",
           "count": 1,
           "why": "a test command ([ ... ] or [[ ... ]]) on this line holds a quoted substitution or parameter expansion: it is a test, not a subscript (REQ-CHAIN-001-AC1; tool-generated waiver reviewed as one batch in PR 452, every waived line is a real test)"
-        },
-        {
-          "rule": "deny",
-          "line": "    want=\"$prod\"; [ \"${entry%%:*}\" = fips ] && want=\"$fips\"",
-          "count": 2,
-          "why": "a test command ([ ... ] or [[ ... ]]) on this line holds a quoted substitution or parameter expansion: it is a test, not a subscript (REQ-CHAIN-001-AC1; tool-generated waiver reviewed as one batch in PR 452, every waived line is a real test)"
         }
       ]
     },
@@ -1010,20 +619,15 @@
       "tools": [
         "bash",
         "cosign",
-        "crane",
-        "skopeo",
-        "git",
         "jq",
-        "python3",
-        "sha256sum",
         "trap"
       ],
       "runs": [
-        "bin/chain-verify.py",
+        "bin/release-common.sh",
         "bin/release-sign-verify.sh"
       ],
       "signs": false,
-      "reason": "Release, step release-sign: holds no key. It checks the detached KMS signatures Sign made (release-signed/, each with its Rekor entry) against build/keys/release.rsa.pub and pushes them: the images signatures (cosign attach signature, then cosign verify --key on each) and the release manifest attestations, Sign's bundles pushed as referrers by digest in both registries (crane push, then cosign verify-attestation --key on each; crane because skopeo does not maintain the referrers fallback tag), the blobs bundles placed beside the blobs (REQ-CHAIN-007-AC8)",
+      "reason": "Release, step release-sign: holds no key. It checks the signatures Sign made (release-signed/, each with its Rekor entry) against build/keys/release.rsa.pub and attaches them: the release manifest attestations, Sign's bundles attached as referrers by digest in both registries (cosign attach signature, then cosign verify-attestation --key on each), the blobs bundles placed beside the blobs (REQ-CHAIN-007-AC8)",
       "reads_env": [
         "DOCKERHUB_USERNAME",
         "DOCKERHUB_TOKEN",
@@ -1033,13 +637,11 @@
     {
       "path": "bin/release-sign-verify.sh",
       "tools": [
-        "jq",
-        "python3",
-        "sha256sum",
-        "trap"
+        "cosign",
+        "jq"
       ],
       "runs": [
-        "bin/chain-verify.py"
+        "bin/release-common.sh"
       ],
       "signs": false,
       "reason": "Release, before release-publish's login: checks every signature Sign made (release-signed/, each with its Rekor entry) against build/keys/release.rsa.pub and exits 1 naming the file on a bad or missing one (REQ-CHAIN-007-AC7, AC8); it changes nothing and holds no credential"
@@ -1176,8 +778,7 @@
       "runs": [
         "bin/check-bind.py",
         "bin/check-image-platforms.py",
-        "bin/layout-archive.sh",
-        "bin/loopback-get.sh"
+        "bin/layout-archive.sh"
       ],
       "signs": false,
       "reason": "Check's artifact checks: the amd64 binaries execute, the FIPS postures, no shell in the production and -fips images, platform entries and serving (REQ-PLAT-001-AC1, REQ-PLAT-002-AC1, REQ-PLAT-003-AC1, REQ-FIPS-001-AC1, AC2, REQ-FIPS-002-AC1)",
@@ -1190,7 +791,7 @@
         },
         {
           "rule": "deny",
-          "line": "roundtrip() { lg -sf ${3:+-u \"$3\"} -X PUT --data-binary \"$2\" \"http://127.0.0.1:$1/acckey\" > /dev/null && [ \"$(lg -sf ${3:+-u \"$3\"} \"http://127.0.0.1:$1/acckey\")\" = \"$2\" ]; }",
+          "line": "roundtrip() { curl -sf ${3:+-u \"$3\"} -X PUT --data-binary \"$2\" \"http://127.0.0.1:$1/acckey\" > /dev/null && [ \"$(curl -sf ${3:+-u \"$3\"} \"http://127.0.0.1:$1/acckey\")\" = \"$2\" ]; }",
           "count": 1,
           "why": "a test command ([ ... ] or [[ ... ]]) on this line holds a quoted substitution or parameter expansion: it is a test, not a subscript (REQ-CHAIN-001-AC1; tool-generated waiver reviewed as one batch in PR 452, every waived line is a real test)"
         }
@@ -1253,11 +854,6 @@
         },
         {
           "rule": "script-name",
-          "text": "bin/rescan-statement-test.sh",
-          "why": "a comment naming the suite that exercises this file; never run from here"
-        },
-        {
-          "rule": "script-name",
           "text": "inspector-gate.py",
           "why": "joins the file name to its own directory to load the PR gate's VEX matcher, which is the listed row bin/inspector-gate.py (one definition of a covered finding)"
         }
@@ -1284,14 +880,6 @@
       ]
     },
     {
-      "path": "bin/release-layout.py",
-      "tools": [],
-      "runs": [],
-      "signs": false,
-      "reason": "Release, step release-publish: the OCI layout directory is the image Build attested (index.json holds the one attested descriptor, every blob hashes to its name, the index, manifests, configs and layers are present), checked before any login or push (REQ-CHAIN-007-AC7)",
-      "reads_env": []
-    },
-    {
       "path": "bin/apk-tool.py",
       "tools": [
         "tar",
@@ -1301,42 +889,22 @@
         "env",
         "openssl"
       ],
+      "runs": [
+        "bin/apk_sections.py"
+      ],
+      "signs": false,
+      "reason": "the apk reader (digest, signer, verify, control, attach-signature, cat, members, inputs-manifest); reads apk files and a public key, runs no program but openssl for a signature check",
+      "exceptions": []
+    },
+    {
+      "path": "bin/apk_sections.py",
+      "tools": [
+        "tar",
+        "at"
+      ],
       "runs": [],
       "signs": false,
-      "reason": "cache P4's apk reader (the signer, verify, cat, same and inputs-manifest subcommands); reads apk files and a public key, runs no program but openssl for a signature check",
-      "exceptions": [
-        {
-          "rule": "deny",
-          "line": "    \"\"\"Walk every 512-byte header block of a section and refuse anything that Go's archive/tar and Python's tarfile could read differently:",
-          "count": 1,
-          "why": "a docstring naming Go's archive/tar package; prose, never run"
-        },
-        {
-          "rule": "deny",
-          "line": "    refuse(\"openssl is not installed at a fixed location (/usr/bin/openssl)\")",
-          "count": 1,
-          "why": "the refusal message naming the fixed location; prose, never run"
-        },
-        {
-          "rule": "deny",
-          "line": "    if os.access(\"/usr/bin/openssl\", os.X_OK):",
-          "count": 1,
-          "why": "the fixed location the reader looks for openssl at, tested with os.access before any run; never searched on PATH"
-        },
-        {
-          "rule": "deny",
-          "line": "        return \"/usr/bin/openssl\"",
-          "count": 1,
-          "why": "the fixed location the reader runs openssl from; never searched on PATH"
-        }
-      ],
-      "env_mentions": [
-        {
-          "name": "PATH",
-          "text": "stdin=subprocess.DEVNULL, env={\"LC_ALL\": \"C\", \"PATH\": \"/nonexistent\"})",
-          "why": "the child's environment is pinned to LC_ALL=C and PATH=/nonexistent so the openssl it runs (a fixed absolute path) cannot resolve anything through PATH; PATH is written as a literal, never read"
-        }
-      ]
+      "reason": "imported by apk-tool.py and apko-lock-check.py: the gzip streams of an apk and the datahash its control stream records"
     },
     {
       "path": "bin/chain-sandbox-probe.sh",
@@ -1387,12 +955,6 @@
       "reason": "cache P4's build-date, recipe-facts and sealed-env helper of bin/build-apk.sh",
       "exceptions": [
         {
-          "rule": "deny",
-          "line": "ENV_PATH, UNSHARE_PATH, MELANGE_PATH = \"/usr/bin/env\", \"/usr/bin/unshare\", \"/usr/local/bin/melange\"",
-          "count": 1,
-          "why": "the fixed env, unshare and melange locations the sealed build is checked against; compared as strings, never searched on PATH"
-        },
-        {
           "rule": "script-name",
           "text": "bin/build-apk.sh",
           "why": "a docstring naming the script whose decisions this file holds; prose, never run from here"
@@ -1413,6 +975,7 @@
       "path": "bin/release-sign-apks.sh",
       "tools": [
         "at",
+        "cosign",
         "env",
         "find",
         "jq",
@@ -1420,11 +983,10 @@
         "trap"
       ],
       "runs": [
-        "bin/apk-tool.py",
-        "bin/chain-verify.py"
+        "bin/apk-tool.py"
       ],
       "signs": false,
-      "reason": "Release, apk signatures: holds no key. Puts the release signatures Sign made (release-signed/apks, each apk's raw kms.sig and its bundle with the one Rekor entry) on the apks of Build: checks the entry (chain-verify.py bundle-check), that the bundle's signature is kms.sig, and kms.sig as RSA PKCS#1 v1.5 SHA-256 under build/keys/release.rsa.pub (REQ-CHAIN-007-AC6); run by bin/release-apks.sh",
+      "reason": "Release, apk signatures: holds no key. Puts the release signatures Sign made (release-signed/apks, each apk's bundle with its one Rekor entry) on the apks of Build: cosign verify-blob checks the bundle over the control stream under build/keys/release.rsa.pub, and the bundle's signature (RSA PKCS#1 v1.5 SHA-256) is attached (REQ-CHAIN-007-AC6); run by bin/release-apks.sh",
       "exceptions": [
         {
           "rule": "script-name",
@@ -1436,36 +998,6 @@
           "line": "[ ${#apks[@]} -gt 0 ] || die \"no apk in $build_dir\"",
           "count": 1,
           "why": "a test command ([ ... ] or [[ ... ]]) on this line holds a quoted substitution or parameter expansion: it is a test, not a subscript (REQ-CHAIN-001-AC1; tool-generated waiver re-bound in cache#758 after a line split (first reviewed as one batch in PR 452), every waived line is a real test)"
-        },
-        {
-          "rule": "deny",
-          "line": "  [ \"$signer\" = release.rsa.pub ] || die \"${rel#./} is signed by '$signer', not release.rsa.pub; $kept\" 1",
-          "count": 1,
-          "why": "a test command ([ ... ] or [[ ... ]]) on this line has a quote or backslash inside its brackets and a substitution or parameter expansion later on the line: it is a test, not a subscript (REQ-CHAIN-001-AC1; tool-generated line-bound waiver re-bound in cache#758 after a line split (first reviewed as one batch in PR 452), every waived line is a real test)"
-        },
-        {
-          "rule": "deny",
-          "line": "  [ \"$(\"$PY3\" -I -B bin/apk-tool.py signer \"$build_dir/$rel\")\" = release.rsa.pub ] ||",
-          "count": 1,
-          "why": "a test command ([ ... ] or [[ ... ]]) on this line holds a quoted substitution or parameter expansion: it is a test, not a subscript (REQ-CHAIN-001-AC1; tool-generated waiver re-bound in cache#758 after a line split (first reviewed as one batch in PR 452), every waived line is a real test)"
-        },
-        {
-          "rule": "deny",
-          "line": "  read -r dg _ < <(\"$OPENSSL\" dgst -sha256 -r \"$w/control.gz\") && [ -n \"$dg\" ] || die \"cannot hash the control stream of ${rel#./}; $kept\" 1",
-          "count": 1,
-          "why": "a test command ([ ... ]) on this line holds a quoted expansion: it is a test, not a subscript (REQ-CHAIN-001-AC1; line-bound waiver for the P11 signer, the digest of the control stream is read from openssl dgst -sha256 and tested non-empty)"
-        },
-        {
-          "rule": "deny",
-          "line": "  [ \"$(\"$PY3\" -I -B bin/apk-tool.py digest \"$copy/$rel\")\" = \"$want\" ] ||",
-          "count": 1,
-          "why": "a test command ([ ... ] or [[ ... ]]) on this line holds a quoted substitution or parameter expansion: it is a test, not a subscript (REQ-CHAIN-001-AC1; line-bound waiver for the P11 signer, every waived line is a real test)"
-        },
-        {
-          "rule": "deny",
-          "line": "  [ \"$(\"$PY3\" -I -B bin/apk-tool.py digest \"$build_dir/$rel\")\" = \"$want\" ] ||",
-          "count": 1,
-          "why": "a test command ([ ... ] or [[ ... ]]) on this line holds a quoted substitution or parameter expansion: it is a test, not a subscript (REQ-CHAIN-001-AC1; line-bound waiver for the P11 signer, every waived line is a real test)"
         }
       ]
     },
@@ -1484,32 +1016,32 @@
         "command"
       ],
       "runs": [
+        "bin/apk-common.sh",
         "bin/apk-tool.py",
         "bin/build-apk-helper.py",
         "bin/net-probe.py"
       ],
       "signs": false,
       "reason": "the fscache-baselayout apk built with melange in the same sealed call as the fscache apk (a file-only recipe, signed with the committed assembly key; assembled into the images only, not released)",
-      "exceptions": [
-        {
-          "rule": "deny",
-          "line": "[ -z \"$extra\" ] || { echo \"build-baselayout-apk.sh: the melange lock $mlock has lines the recipe does not pin\" \\",
-          "count": 1,
-          "why": "a test command ([ ... ] or [[ ... ]]) on this line holds a quoted substitution or parameter expansion: it is a test, not a subscript (the line is one command of the exact-text helper, the same reviewed form as in bin/build-apk.sh)"
-        },
-        {
-          "rule": "deny",
-          "line": "margs=(build \"$(basename \"$rendered\")\" --arch \"$arch\" --runner bubblewrap --namespace fosterstack",
-          "count": 1,
-          "why": "a line with a nested substitution and a subshell ( ... ) around another substitution, or a message: ordinary shell code, not a compound assignment to a builtin (REQ-CHAIN-001-AC1; the same reviewed line as in bin/build-apk.sh)"
-        },
-        {
-          "rule": "deny",
-          "line": "[ \"${#sealed[@]}\" -ge 4 ] \\",
-          "count": 1,
-          "why": "a test command ([ ... ] or [[ ... ]]) on this line holds a quoted substitution or parameter expansion: it is a test, not a subscript (the line is one command of the exact-text helper, the same reviewed form as in bin/build-apk.sh)"
-        }
-      ]
+      "exceptions": []
+    },
+    {
+      "path": "bin/apk-common.sh",
+      "tools": [
+        "sudo",
+        "env",
+        "python3",
+        "sed",
+        "grep",
+        "diff"
+      ],
+      "runs": [
+        "bin/apk-tool.py",
+        "bin/build-apk-helper.py",
+        "bin/net-probe.py"
+      ],
+      "signs": false,
+      "reason": "what bin/build-apk.sh and bin/build-baselayout-apk.sh share: the options, the refusals, the sealed melange call and the signer checks"
     },
     {
       "path": "bin/build-apk.sh",
@@ -1529,6 +1061,7 @@
         "awk"
       ],
       "runs": [
+        "bin/apk-common.sh",
         "bin/apk-tool.py",
         "bin/build-apk-helper.py",
         "bin/net-probe.py",
@@ -1536,43 +1069,7 @@
       ],
       "signs": false,
       "reason": "cache P4's apk build: one reproducible apk per variant and architecture with melange, signed with the committed non-secret assembly key",
-      "exceptions": [
-        {
-          "rule": "script-name",
-          "text": "bin/install-scanner.sh",
-          "why": "a comment naming the installer that puts the pinned Go toolchain at the fixed path; never run from here"
-        },
-        {
-          "rule": "deny",
-          "line": "margs=(build \"$(basename \"$rendered\")\" --arch \"$arch\" --runner bubblewrap --namespace fosterstack",
-          "count": 1,
-          "why": "a line with a nested substitution and a subshell ( ... ) around another substitution, or a message: ordinary shell code, not a compound assignment to a builtin (REQ-CHAIN-001-AC1; reviewed line-bound waiver in PR 454, every waived line is nested-substitution code or message text)"
-        },
-        {
-          "rule": "deny",
-          "line": "[ -z \"$extra\" ] || { echo \"build-apk.sh: the melange lock $mlock has lines the recipe does not pin\" \\",
-          "count": 1,
-          "why": "a test command ([ ... ] or [[ ... ]]) on this line holds a quoted substitution or parameter expansion: it is a test, not a subscript (the line is one command of the exact-text helper, read at the source in the cache#770 rewrite)"
-        },
-        {
-          "rule": "deny",
-          "line": "[ \"${#sealed[@]}\" -ge 4 ] \\",
-          "count": 1,
-          "why": "a test command ([ ... ] or [[ ... ]]) on this line holds a quoted substitution or parameter expansion: it is a test, not a subscript (the line is one command of the exact-text helper, read at the source in the cache#770 rewrite)"
-        },
-        {
-          "rule": "deny",
-          "line": "[ \"$gorc\" != 0 ] || gov=$(\"$ENVBIN\" GOTOOLCHAIN=local GOFLAGS= GOENV=off \"$GO_TOOL\" version -m \"$tmp/fscache.bin\" \\",
-          "count": 1,
-          "why": "a test command ([ ... ] or [[ ... ]]) on this line holds a quoted substitution or parameter expansion: it is a test, not a subscript (the line is one command of the exact-text helper, read at the source in the cache#770 rewrite)"
-        },
-        {
-          "rule": "deny",
-          "line": "  2>\"$tmp/go.err\") || gorc=$?",
-          "count": 1,
-          "why": "the closing physical line of a command substitution that starts on the previous line of this exact-text helper: the whole command is a fixed call, read at the source in the cache#770 rewrite"
-        }
-      ]
+      "exceptions": []
     },
     {
       "path": "bin/assemble-image.sh",
@@ -1589,10 +1086,11 @@
         "command"
       ],
       "runs": [
-        "bin/apko-lock.sh",
+        "bin/apko-lock-check.py",
         "bin/oci-digest.py",
         "bin/net-probe.py",
-        "bin/build-apk-helper.py"
+        "bin/build-apk-helper.py",
+        "bin/apk-common.sh"
       ],
       "signs": false,
       "reason": "cache P5's image assembly: one reproducible image per variant from the archive and the apko locks, sealed from the network",
@@ -1605,19 +1103,7 @@
         },
         {
           "rule": "deny",
-          "line": "here_=${BASH_SOURCE[0]%/*}; [ \"$here_\" != \"${BASH_SOURCE[0]}\" ] || here_=.   # the script's own directory, no tool",
-          "count": 1,
-          "why": "a test command ([ ... ] or [[ ... ]]) on this line holds a quoted substitution or parameter expansion: it is a test, not a subscript (the line is one command of the exact-text helper, read at the source in the cache#770 rewrite)"
-        },
-        {
-          "rule": "deny",
           "line": "[ $# -eq 12 ] && [ \"$1\" = --variant ] && [ \"$3\" = --version ] && [ \"$5\" = --archive ] && [ \"$7\" = --melange-repo ] \\",
-          "count": 1,
-          "why": "a test command ([ ... ] or [[ ... ]]) on this line holds a quoted substitution or parameter expansion: it is a test, not a subscript (the line is one command of the exact-text helper, read at the source in the cache#770 rewrite)"
-        },
-        {
-          "rule": "deny",
-          "line": "[ -z \"$render\" ] || render=$(realpath -m -- \"$render\")   # -m: prepare-render makes it, parents too",
           "count": 1,
           "why": "a test command ([ ... ] or [[ ... ]]) on this line holds a quoted substitution or parameter expansion: it is a test, not a subscript (the line is one command of the exact-text helper, read at the source in the cache#770 rewrite)"
         },
@@ -1630,18 +1116,6 @@
       ]
     },
     {
-      "path": "bin/apko-lock.sh",
-      "tools": [
-        "at",
-        "python"
-      ],
-      "runs": [
-        "bin/apko-lock-check.py"
-      ],
-      "signs": false,
-      "reason": "the apko lock proof helper assemble-image.sh runs"
-    },
-    {
       "path": "bin/apko-lock-check.py",
       "tools": [
         "tar",
@@ -1649,10 +1123,11 @@
         "python"
       ],
       "runs": [
-        "bin/oci-digest.py"
+        "bin/oci-digest.py",
+        "bin/apk_sections.py"
       ],
       "signs": false,
-      "reason": "the lock-file checks apko-lock.sh runs"
+      "reason": "the lock-file checks assemble-image.sh runs"
     },
     {
       "path": "bin/oci-digest.py",
@@ -1708,32 +1183,14 @@
       ]
     },
     {
-      "path": "bin/loopback-get.sh",
-      "tools": [
-        "curl",
-        "exec",
-        "printf",
-        "tr",
-        "wc"
-      ],
-      "signs": false,
-      "reason": "the only way a script reaches a loopback or in-cluster address: a closed URL and option list over curl (REQ-SUP-001-AC24)",
-      "runs": []
-    },
-    {
       "path": "bin/layout-archive.sh",
       "tools": [
-        "awk",
-        "cp",
         "jq",
-        "mktemp",
-        "sha256sum",
-        "tar",
-        "trap"
+        "skopeo"
       ],
       "signs": false,
       "runs": [],
-      "reason": "the one builder of the docker-save tar of an OCI layout's linux/ARCH image: it copies each blob to a private stage, re-hashes it and packs only the config and layers (REQ-CHAIN-006-AC4)"
+      "reason": "the one builder of the docker-save tar of an OCI layout's linux/ARCH image, with the runner's skopeo"
     },
     {
       "path": "bin/with-aws-token.sh",
@@ -1741,22 +1198,45 @@
         "at",
         "aws",
         "bash",
+        "curl",
         "jq",
         "python3",
-        "sh",
         "trap"
       ],
       "runs": [
         "bin/chain-verify.py",
-        "bin/loopback-get.sh"
+        "bin/cosign-sign.sh"
       ],
       "signs": "other",
-      "reason": "Sign's token fetch for one signing call of its own (#822 round 2: the provenance signature and each staged record): fetches a fresh identity token (audience sts.amazonaws.com) into a file in a private directory under RUNNER_TEMP, runs bin/chain-verify.py sign-record, sign or kms-sign (the signing functions, nothing else) with AWS_WEB_IDENTITY_TOKEN_FILE set for that call only, and removes the directory the moment the call ends",
+      "reason": "Sign's token fetch for one signing call of its own (the provenance signature, each staged record and each file): fetches a fresh identity token (audience sts.amazonaws.com) into a file in a private directory under RUNNER_TEMP, runs bin/chain-verify.py sign-record or sign, or bin/cosign-sign.sh sign-blob or attest-blob (nothing else), with AWS_WEB_IDENTITY_TOKEN_FILE set for that call only, and removes the directory the moment the call ends",
       "reads_env": [
         "AWS_ROLE_ARN",
-        "AWS_REGION",
-        "RELEASE_KMS_KEY_REF"
+        "AWS_REGION"
       ]
+    },
+    {
+      "path": "bin/cosign-sign.sh",
+      "tools": [
+        "cosign"
+      ],
+      "runs": [],
+      "signs": "other",
+      "reason": "one cosign sign-blob or attest-blob with the release KMS key and its Rekor entry; a Rekor failure is retried on waits of 1, 2, 4, 8, 16 and 32 seconds",
+      "reads_env": []
+    },
+    {
+      "path": "bin/release-common.sh",
+      "tools": [
+        "jq",
+        "python3",
+        "sha256sum"
+      ],
+      "runs": [
+        "bin/apk-tool.py"
+      ],
+      "signs": false,
+      "reason": "sourced by the release's signing scripts: the four apks, the key and trusted root paths, the digest checks",
+      "reads_env": []
     },
     {
       "tools": [
@@ -1773,20 +1253,13 @@
         "bin/vendor-provenance.py",
         "bin/vex-forms.py",
         "bin/apk-tool.py",
-        "bin/with-aws-token.sh"
+        "bin/with-aws-token.sh",
+        "bin/release-common.sh"
       ],
       "signs": "other",
-      "reason": "Sign job, release signatures: the detached KMS signatures of the release (bin/chain-verify.py kms-sign through bin/with-aws-token.sh, one Rekor entry each, made here and shipped to Release) over the image payloads, the release manifest attestations, the SBOMs, lock files, policy, vendor evidence, dependency list, checksums, release-files.sha256 and the apks control streams (REQ-CHAIN-007-AC8); it makes the blobs it signs from Build verified outputs; the Release job holds no key. `bash` is the command that starts with-aws-token.sh",
+      "reason": "Sign job, release signatures: the KMS signatures of the release (cosign sign-blob and attest-blob through bin/with-aws-token.sh, each with its Rekor entry, made here and shipped to Release) over the image payloads, the release manifest attestations, the SBOMs, lock files, policy, vendor evidence, dependency list, checksums, release-files.sha256 and the apks control streams (REQ-CHAIN-007-AC8); it makes the blobs it signs from Build verified outputs; the Release job holds no key. `bash` is the command that starts with-aws-token.sh",
       "reads_env": [],
-      "path": "bin/release-signatures.sh",
-      "exceptions": [
-        {
-          "rule": "deny",
-          "line": "python3 -I -B bin/chain-verify.py policy make --template .github/policy/release-policy.template.json --tag \"$GITHUB_REF_NAME\" --out policy.json",
-          "count": 1,
-          "why": "`make` is the chain-verify.py subcommand `policy make` (the policy is made for the tag), not the make program"
-        }
-      ]
+      "path": "bin/release-signatures.sh"
     }
   ],
   "ambient_env": [

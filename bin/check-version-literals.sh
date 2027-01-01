@@ -1,37 +1,19 @@
 #!/usr/bin/env bash
-# Fails if a public Markdown file contains a concrete version literal.
-#
-# Version literals in prose and commands rot at the next release. The class
-# this catches has bitten twice: a README "Release pipeline (v0.1.0)" line and
-# an entire RELEASING.md verification section built around one tag. The
-# rule is that "we need not forget" must resolve to a mechanical check,
-# never to memory — so this is that check.
-#
-# Write ${VER} (resolved at the top of the section), X.Y.Z as a placeholder, or
-# :latest. If a literal is genuinely correct, mark the line and say why:
-#
-#   <!-- pinned: historical -->   a fact about the past. "v0.1.0 was cut four
-#                                 times" is true forever and must not be
-#                                 rewritten by a future release.
-#   <!-- pinned: upstream -->     someone else's version — GOFIPS140=v1.0.0,
-#                                 a Maven extension release. Not our staleness.
-#
-# Exceptions are deliberate and visible in the diff, which is the point: this
-# stays a hard fail with no judgment calls inside it.
+# Fails if a public Markdown file contains a concrete version literal: it goes stale at the next release.
+# Write ${VER} (resolved at the top of the section), X.Y.Z or :latest. A literal that is correct as written is marked,
+# so that the exception shows in the diff:
+#   <!-- pinned: historical -->   a fact about the past, true forever
+#   <!-- pinned: upstream -->     someone else's version
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
-mapfile -t files < <(
-  { ls -1 ./*.md 2>/dev/null || true
-    ls -1 docs/*.md 2>/dev/null || true
-    ls -1 .vex/*.md 2>/dev/null || true
-  } | sed 's|^\./||' | sort -u
-)
+shopt -s nullglob
+files=(*.md docs/*.md .vex/*.md)
 
-# v?N.N.N, but only when not part of a longer dotted run — so an IP address
-# like 203.0.113.10 in an example URL is not mistaken for a version.
-pattern='(^|[^0-9.])v?[0-9]+\.[0-9]+\.[0-9]+([^0-9.]|$)'
+# v?N.N.N, not part of a longer dotted run.
+# matches "Use v1.2.3."; refuses "203.0.113.10"
+pattern='(^|[^0-9.])v?[0-9]+\.[0-9]+\.[0-9]+([^0-9.]|\.([^0-9]|$)|$)'
 
 blocked=0
 for f in "${files[@]}"; do
@@ -40,11 +22,9 @@ for f in "${files[@]}"; do
     n="${line%%:*}"
     text="${line#*:}"
 
-    # Deliberate, documented exception.
     case "$text" in *'<!-- pinned:'*) continue ;; esac
 
-    # Inside a URL: shields.io badge paths, XML namespace URIs, upstream
-    # release links. These are addresses, not our version claims.
+    # a URL is an address (a badge path, a namespace URI), not a version claim of ours
     stripped=$(printf '%s' "$text" | sed -E 's|https?://[^[:space:])"'"'"']+||g')
     if ! printf '%s' "$stripped" | grep -qE "$pattern"; then
       continue

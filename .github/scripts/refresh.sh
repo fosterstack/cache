@@ -49,7 +49,8 @@ archived_key=$archive/keys/wolfi-signing.rsa.pub
 # the lists and locks are read whole before the first network call of the run
 for f in build/apko.yaml build/apko-fips.yaml build/melange.yaml build/melange-fips.yaml \
          build/locks/apko.base.lock.json build/locks/apko-fips.base.lock.json build/locks/melange.lock \
-         build/melange.yaml.tmpl build/locks/fips-module.txt build/host-tools.yaml build/locks/host-tools.lock; do
+         build/melange.yaml.tmpl build/locks/fips-module.txt build/host-tools.yaml build/locks/host-tools.lock \
+         build/archive.json; do
   [ -f "$repo/$f" ] || die "missing $f in $repo"
 done
 /bin/mkdir -p "$tmp/host" "$tmp/production" "$tmp/fips" "$tmp/melange"
@@ -60,13 +61,8 @@ done
 fetch "$WOLFI/wolfi-signing.rsa.pub" "$tmp/live-key.pub" 65536 60 || die "could not fetch the live Wolfi signing key" 1
 /usr/bin/python3 -I -B "$here/refresh.py" pinned-key "$repo" "$tmp/live-key.pub" || exit $?
 
-# the archive: by the committed digest, or, when the repository has no pointer, seeded with the pinned key (no trust
-# on first use)
-if [ -e "$repo/build/archive.json" ]; then
-  "$here/../../bin/archive-pull.sh" --pointer "$repo/build/archive.json" --out "$archive" || exit $?
-else
-  /usr/bin/python3 -I -B "$here/refresh.py" bootstrap "$repo" "$tmp/live-key.pub" "$archive" || exit $?
-fi
+# the archive, by the committed digest
+"$here/../../bin/archive-pull.sh" --pointer "$repo/build/archive.json" --out "$archive" || exit $?
 [ -s "$archived_key" ] || die "the archive has no Wolfi signing key at keys/wolfi-signing.rsa.pub; a human must look" 3
 if ! /usr/bin/cmp -s "$tmp/live-key.pub" "$archived_key"; then
   echo "$SELF: the live Wolfi signing key differs from the archived one; stopping, a human must decide whether to" \
@@ -74,10 +70,14 @@ if ! /usr/bin/cmp -s "$tmp/live-key.pub" "$archived_key"; then
   exit 3
 fi
 
+# the apko of the committed host tools lock resolves the new locks
+/usr/bin/python3 -I -B "$here/../../bin/install-host-tools.py" --archive "$archive" \
+  --lock "$repo/build/locks/host-tools.lock" --root "$tmp/host-tools" --bin "$tmp/bin"
+
 # configs that resolve against live Wolfi: no local repositories or keys, and not our own apk (the base lock holds none)
 /usr/bin/python3 -I -B "$here/refresh.py" configs "$repo" "$tmp"
 lock() {   # lock CONFIG OUTPUT
-  /usr/local/bin/apko lock --arch x86_64,aarch64 --repository-append "$WOLFI" --keyring-append "$archived_key" \
+  "$tmp/bin/apko" lock --arch x86_64,aarch64 --repository-append "$WOLFI" --keyring-append "$archived_key" \
     --output "$2" "$1"
 }
 lock "$tmp/production/apko.yaml" "$tmp/production.lock.json"
@@ -96,15 +96,12 @@ if [ -n "$goroot" ]; then
   [ -s "$tmp/new" ] && fips=1
 fi
 
-# the archive is stored only when it no longer matches the pointer (or there is none), after every check passed; the
-# pointer then names the stored digest. verify exits 1 on a mismatch and 2 on an error: an error stops the run.
-store=1
-if [ -e "$repo/build/archive.json" ]; then
-  store=
-  /usr/bin/python3 -I -B "$here/../../bin/archive.py" verify \
-    --pointer "$repo/build/archive.json" --dir "$archive" \
-    || { rc=$?; [ "$rc" = 1 ] || exit "$rc"; store=1; }
-fi
+# the archive is stored only when it no longer matches the pointer, after every check passed; the pointer then names
+# the stored digest. verify exits 1 on a mismatch and 2 on an error: an error stops the run.
+store=
+/usr/bin/python3 -I -B "$here/../../bin/archive.py" verify \
+  --pointer "$repo/build/archive.json" --dir "$archive" \
+  || { rc=$?; [ "$rc" = 1 ] || exit "$rc"; store=1; }
 if [ -n "$store" ]; then
   digest=$("$here/../../bin/archive-push.sh" --dir "$archive") || exit $?
   /usr/bin/python3 -I -B "$here/../../bin/archive.py" make-pointer \

@@ -4,125 +4,65 @@
 # a denied connect() emits no packet, so packet evidence and syscall evidence are both needed. The attempt is
 # forbidden, so a call's return status is never read. Missing or unusable evidence fails closed.
 #
-# Runner ubuntu-24.04 20261129.29.1 (its published list, read 2026-12-09): lists gcc 4:13.2.0-7ubuntu1,
-# make 4.3-4.1build2, xz-utils, wget, file, dnsutils, netcat and iputils-ping; it has no line for strace, tcpdump,
-# tshark or libc6-dev (the static libc). So the static strace is built in the Alpine builder below, and tshark,
-# tcpdump, strace and the in-netns dig, nc and ping come from the netshoot image: they run inside the candidate's
-# network namespace.
+# Runner ubuntu-24.04 20261129.29.1 (its published list, read 2026-12-27): lists gcc 4:13.2.0-7ubuntu1,
+# g++, make 4.3-4.1build2, xz-utils and wget; g++ brings libc6-dev with its libc.a (Ubuntu's package pages, noble,
+# read 2026-12-27), so the static strace is built on the runner. tshark, tcpdump and the in-netns dig, nc and ping
+# come from the netshoot image: they run inside the candidate's network namespace.
 set -euo pipefail
-source "${BASH_SOURCE[0]%/*}/acceptance-err-trap.sh"
-LGROOT=$PWD
-# the loopback helper, fed on stdin to the client inside the shared network namespace (REQ-SUP-001-AC24)
-lgin() { (cd "$LGROOT" && "$@" < bin/loopback-get.sh); }
+source "${BASH_SOURCE[0]%/*}/acceptance-common.sh"
 
-NETSHOOT=nicolaka/netshoot:v0.13@sha256:a20c2531bf35436ed3766cd6cfe89d352b050ccc4d7005ce6400adf97503da1b
-ALPINE=alpine:3.20@sha256:d9e853e87e55526f6b2917df91a2115c36dd7c696a35be12163d44e6e2a4b6bc
 STRACE_VER=6.9
 # SHA256 of https://github.com/strace/strace/releases/download/v${STRACE_VER}/strace-${STRACE_VER}.tar.xz; its sha512
 # equals Alpine 3.20's strace-6.9 sha512
 STRACE_SHA256='da189e990a82e3ca3a5a4631012f7ecfd489dab459854d82d8caf6a865c1356a'
-TRACE_BIN=/tmp/fstrace/bin   # the static strace, mounted read-only into the candidate
-TRACE_OUT=/tmp/fstrace/out   # one trace file per scenario, mounted read-write
+TRACE_BIN=$SCRATCH/strace-bin   # the static strace, mounted read-only into the candidate
+TRACE_OUT=$SCRATCH/traces       # the traces and captures the containers write
+TRACE_FLAGS=(-ff -v -e trace=network -yy -qq)
 CANDIDATE_ENTRYPOINT=/usr/bin/fscache
 
 fail() { echo "::error::$*" >&2; exit 1; }
 
 get_static_strace() {
-  rm -rf "$TRACE_BIN" "$TRACE_OUT"
+  local src="$SCRATCH/strace-$STRACE_VER"
   mkdir -p "$TRACE_BIN" "$TRACE_OUT"
   chmod 0777 "$TRACE_OUT"
-  docker run --rm -v "$TRACE_BIN":/out -e V="$STRACE_VER" -e SUM="$STRACE_SHA256" "$ALPINE" sh -euc '
-    apk add --no-cache build-base=0.5-r3 linux-headers=6.6-r0 >/dev/null
-    cd /tmp
-    wget -q -O "strace-${V}.tar.xz" "https://github.com/strace/strace/releases/download/v${V}/strace-${V}.tar.xz"
-    echo "${SUM}  strace-${V}.tar.xz" | sha256sum -c -
-    tar -xf "strace-${V}.tar.xz"
-    cd "strace-${V}"
-    ./configure --disable-mpers LDFLAGS="-static -pthread" >/dev/null
-    make -j"$(nproc)" >/dev/null
-    cp src/strace /out/strace
-    chmod 0755 /out/strace
-  ' || fail "static strace build failed (checksum mismatch or build error) - failing closed"
-  [ -s "$TRACE_BIN/strace" ] || fail "static strace binary not produced - failing closed"
+  wget -q -O "$src.tar.xz" \
+    "https://github.com/strace/strace/releases/download/v${STRACE_VER}/strace-${STRACE_VER}.tar.xz"
+  echo "$STRACE_SHA256  $src.tar.xz" | sha256sum -c - || fail "static strace checksum mismatch - failing closed"
+  tar -xf "$src.tar.xz" -C "$SCRATCH"
+  (cd "$src" && ./configure --disable-mpers LDFLAGS="-static -pthread" >/dev/null && make -j"$(nproc)" >/dev/null) ||
+    fail "static strace build failed - failing closed"
+  install -m 0755 "$src/src/strace" "$TRACE_BIN/strace"
   echo "static tracer ready"
 }
 
-# analyze_strace <strace-file> <label> <own_ip> <own_ip6>
-# Writes /tmp/<label>.sys.{ext,err,dnscount,extcount,usable}. A violation is a connect, sendto, sendmsg or sendmmsg to
-# any address but loopback and the netns's own IP, or to port 53, whatever the call returned.
-analyze_strace() {
-  local sfile="$1" label="$2" own="$3" own6="$4"
-  local args=()
-  [ -n "$own" ] && args+=("$own")
-  [ -n "$own6" ] && [ "$own6" != "invalid IP" ] && args+=("$own6")
-  set +e
-  python3 bin/analyze-egress-trace.py "$sfile" "${args[@]}" \
-    > "/tmp/${label}.sys.ext" 2> "/tmp/${label}.sys.err"
-  local rc=$?
-  set -e
-  grep -c '^DNS ' "/tmp/${label}.sys.ext" > "/tmp/${label}.sys.dnscount" || true
-  grep -c '^OUT ' "/tmp/${label}.sys.ext" > "/tmp/${label}.sys.extcount" || true
-  # a non-zero exit with no DNS or OUT line means the trace was unusable, which is not "no attempts"
-  if [ "$rc" -ne 0 ] && [ "$(cat "/tmp/${label}.sys.dnscount")" = "0" ] &&
-    [ "$(cat "/tmp/${label}.sys.extcount")" = "0" ]; then
-    echo "unusable" > "/tmp/${label}.sys.usable"
-  else
-    echo "ok" > "/tmp/${label}.sys.usable"
-  fi
-}
-
-# analyze_pcap <pcap> <label> <own_ip> <own_ip6>
-# Writes /tmp/<label>.dnscount (packets on port 53), .extcount and .ext (the packets the server itself sent, UDP or
-# TCP SYN, to anything but loopback and the netns's own IP: no gateway or private range is exempt).
+# analyze_pcap <label> <own_ip> <own_ip6>
+# Writes $SCRATCH/<label>.packets (every packet) and .flagged: each packet on port 53, and each the server itself sent,
+# UDP or TCP SYN, to anything but loopback and the netns's own IP: no gateway or private range is exempt.
 # Any tool or parse failure, or a capture with no packet, fails.
 analyze_pcap() {
-  local pcap="$1" label="$2" own="$3" own6="$4"
-  local base allowed total
-  base=$(basename "$pcap")
-  allowed="127.0.0.1 ::1 ${own}"
-  [ -n "$own6" ] && allowed="${allowed} ${own6}"
+  local label="$1" own="$2" own6="$3"
+  local pcap="$TRACE_OUT/$1.pcap" packets="$SCRATCH/$1.packets"
   [ -s "$pcap" ] || { echo "::error::${label}: capture ${pcap} missing or empty (monitor failure)" >&2; return 1; }
-  if ! total=$(docker run --rm -v /tmp:/caps "$NETSHOOT" tshark -r "/caps/${base}" -T fields -e frame.number \
-    2>/dev/null | wc -l); then
+  if ! docker run --rm -v "$TRACE_OUT":/caps "$NETSHOOT" tshark -r "/caps/${label}.pcap" -T fields -E separator='|' \
+    -e ip.src -e ip.dst -e ipv6.src -e ipv6.dst -e tcp.dstport -e udp.dstport -e tcp.srcport -e udp.srcport \
+    -e tcp.flags.syn -e tcp.flags.ack 2>/dev/null > "$packets"; then
     echo "::error::${label}: tshark could not read ${pcap} (parser failure)" >&2
     return 1
   fi
-  [ "$total" -gt 0 ] || { echo "::error::${label}: capture contained zero packets (monitor blind)" >&2; return 1; }
-  if ! docker run --rm -v /tmp:/caps "$NETSHOOT" tshark -r "/caps/${base}" \
-    -Y 'udp.port == 53 || tcp.port == 53' -T fields -e frame.number \
-    > "/tmp/${label}.dnsraw" 2>/dev/null; then
-    echo "::error::${label}: DNS analysis failed (parser failure)" >&2
-    return 1
-  fi
-  if ! docker run --rm -v /tmp:/caps "$NETSHOOT" tshark -r "/caps/${base}" \
-    -Y 'tcp.flags.syn == 1 && tcp.flags.ack == 0' \
-    -T fields -e ip.src -e ip.dst -e ipv6.src -e ipv6.dst -e tcp.dstport -E separator='|' 2>/dev/null |
-    sed 's/^/TCP|/' > "/tmp/${label}.synraw"; then
-    echo "::error::${label}: SYN analysis failed (parser failure)" >&2
-    return 1
-  fi
-  if ! docker run --rm -v /tmp:/caps "$NETSHOOT" tshark -r "/caps/${base}" \
-    -Y 'udp && !(udp.port == 53)' \
-    -T fields -e ip.src -e ip.dst -e ipv6.src -e ipv6.dst -e udp.dstport -E separator='|' 2>/dev/null |
-    sed 's/^/UDP|/' > "/tmp/${label}.udpraw"; then
-    echo "::error::${label}: UDP analysis failed (parser failure)" >&2
-    return 1
-  fi
-  cat "/tmp/${label}.synraw" "/tmp/${label}.udpraw" > "/tmp/${label}.outraw"
-  awk -F'|' -v allowed="$allowed" '
-    BEGIN { n = split(allowed, a, " "); for (i = 1; i <= n; i++) ok[a[i]] = 1 }
+  [ -s "$packets" ] || { echo "::error::${label}: capture contained zero packets (monitor blind)" >&2; return 1; }
+  awk -F'|' -v allowed="127.0.0.1 ::1 ${own} ${own6}" '
+    BEGIN { split(allowed, a, " "); for (i in a) ok[a[i]] = 1 }
     {
-      proto = $1
-      src = ($2 != "" ? $2 : $4)
-      dst = ($3 != "" ? $3 : $5)
-      dport = $6
-      if (src == "") next
+      src = ($1 != "" ? $1 : $3)
+      dst = ($2 != "" ? $2 : $4)
+      dns = ($5 == 53 || $6 == 53 || $7 == 53 || $8 == 53)
+      if (dns) print "DNS " src " > " dst
       if (!(src in ok)) next        # not server-originated (inbound) - ignore
       if (dst in ok) next           # loopback / self - the only allowed in-band path
-      print proto " " src " > " dst ":" dport
-    }' "/tmp/${label}.outraw" > "/tmp/${label}.ext"
-  wc -l < "/tmp/${label}.dnsraw" | tr -d ' ' > "/tmp/${label}.dnscount"
-  wc -l < "/tmp/${label}.ext"    | tr -d ' ' > "/tmp/${label}.extcount"
+      if ($9 == "True" && $10 == "False") print "TCP " src " > " dst ":" $5
+      else if ($6 != "" && !dns) print "UDP " src " > " dst ":" $6
+    }' "$packets" > "$SCRATCH/${label}.flagged"
 }
 
 wait_for_tcpdump() {
@@ -145,12 +85,13 @@ start_stack() {
   docker run -d --name "fscache-net-${label}" --network "$net" "$NETSHOOT" sleep infinity >/dev/null
   OWN_IP=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "fscache-net-${label}")
   OWN_IP6=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.GlobalIPv6Address}}{{end}}' "fscache-net-${label}")
+  OWN_IP6=${OWN_IP6#invalid IP}
   if [ -z "$OWN_IP" ]; then
     echo "::error::${label}: could not determine netns own IP" >&2
     return 1
   fi
   docker run -d --name "fscache-tap-${label}" --net "container:fscache-net-${label}" \
-    -v /tmp:/caps "$NETSHOOT" tcpdump -i any -n -U -w "/caps/${label}.pcap" >/dev/null
+    -v "$TRACE_OUT":/caps "$NETSHOOT" tcpdump -i any -n -U -w "/caps/${label}.pcap" >/dev/null
   wait_for_tcpdump "fscache-tap-${label}" "$label"
 }
 
@@ -168,23 +109,18 @@ teardown() {
 abort() { freeze_capture "$1"; teardown "$1"; }
 
 # The candidate joins the monitored netns, with strace as its entrypoint so tracing starts before its first
-# instruction and follows every thread (-f). ptrace needs SYS_PTRACE and no seccomp or apparmor profile.
+# instruction and follows every thread (-ff).
 start_candidate() {
   local label="$1" owner="fscache-net-$1" ok=0 t
-  docker tag "$REF" localhost/fscache-egress-candidate
   docker run --pull=never -d --name "fscache-cand-${label}" --net "container:${owner}" \
-    --cap-add=SYS_PTRACE \
-    --security-opt seccomp=unconfined \
-    --security-opt apparmor=unconfined \
     -v "$TRACE_BIN":/trace:ro \
     -v "$TRACE_OUT":/out \
     -e FSCACHE_ANONYMOUS_LEVEL=readwrite \
     --entrypoint /trace/strace \
-    localhost/fscache-egress-candidate \
-    -f -e trace=network -yy -qq -o "/out/${label}.strace" "$CANDIDATE_ENTRYPOINT" >/dev/null
+    "$REF" "${TRACE_FLAGS[@]}" -o "/out/${label}.strace" "$CANDIDATE_ENTRYPOINT" >/dev/null
   # the client runs inside the shared netns, so it reaches the server over loopback on either network
   for ((t = 1; t <= 30; t++)); do
-    if lgin docker exec -i "$owner" sh -s -- -sf "http://127.0.0.1:8080/healthz" >/dev/null 2>&1; then ok=1; break; fi
+    if docker exec "$owner" curl -sf "http://127.0.0.1:8080/healthz" >/dev/null 2>&1; then ok=1; break; fi
     sleep 1
   done
   if [ "$ok" != 1 ]; then
@@ -197,22 +133,22 @@ start_candidate() {
 }
 
 # real cache traffic over loopback inside the shared netns; status and bytes are asserted and kept in
-# /tmp/<label>.summary, so the two policies can be compared
+# $SCRATCH/<label>.summary, so the two policies can be compared
 load_traffic() {
   local label="$1" owner="fscache-net-$1"
-  : > "/tmp/${label}.summary"
+  : > "$SCRATCH/${label}.summary"
   local i key payload put resp get body
   for ((i = 1; i <= 20; i++)); do
     key="k${i}"
     payload="fostercache-payload-${i}-abcdefgh"
-    put=$(lgin docker exec -i "$owner" sh -s -- -s -o /dev/null -w '%{http_code}' -X PUT --data-binary "$payload" \
+    put=$(docker exec "$owner" curl -s -o /dev/null -w '%{http_code}' -X PUT --data-binary "$payload" \
       "http://127.0.0.1:8080/${key}")
     case "$put" in
       200|201) ;;
       *) echo "::error::${label}: PUT ${key} returned status ${put} (expected 200/201)" >&2
          abort "$label"; return 1;;
     esac
-    resp=$(lgin docker exec -i "$owner" sh -s -- -s -w $'\n%{http_code}' "http://127.0.0.1:8080/${key}")
+    resp=$(docker exec "$owner" curl -s -w $'\n%{http_code}' "http://127.0.0.1:8080/${key}")
     get=${resp##*$'\n'}
     body=${resp%$'\n'*}
     if [ "$get" != 200 ]; then
@@ -223,54 +159,35 @@ load_traffic() {
       echo "::error::${label}: GET ${key} returned wrong bytes (cache behavior differs)" >&2
       abort "$label"; return 1
     fi
-    printf '%s PUT=%s GET=%s BYTES=%s\n' "$key" "$put" "$get" "${#body}" >> "/tmp/${label}.summary"
+    printf '%s PUT=%s GET=%s BYTES=%s\n' "$key" "$put" "$get" "${#body}" >> "$SCRATCH/${label}.summary"
   done
+}
+
+# The analyzer's verdict on the per-thread trace files of one label: its lines and its exit status
+analyze_trace() {
+  cat "$TRACE_OUT/$1".strace.* | python3 bin/analyze-egress-trace.py /dev/stdin "$OWN_IP" "$OWN_IP6"
 }
 
 # Both observers must be clean: the capture shows what was sent, the trace shows what was attempted, including
 # what the kernel rejected before a packet left.
 judge() {
   local label="$1"
-  # stop the candidate so strace flushes and closes its trace file before it is read
+  # stop the candidate so strace flushes and closes its trace files before they are read
   freeze_capture "$label"
   docker stop -t 15 "fscache-cand-${label}" >/dev/null 2>&1 || true
   sleep 1
-  analyze_pcap "/tmp/${label}.pcap" "$label" "$OWN_IP" "$OWN_IP6"
-  analyze_strace "$TRACE_OUT/${label}.strace" "$label" "$OWN_IP" "$OWN_IP6"
-  local dns ext sdns sext
-  dns=$(cat "/tmp/${label}.dnscount")
-  ext=$(cat "/tmp/${label}.extcount")
-  sdns=$(cat "/tmp/${label}.sys.dnscount")
-  sext=$(cat "/tmp/${label}.sys.extcount")
-  if [ "$(cat "/tmp/${label}.sys.usable")" != "ok" ]; then
-    echo "::error::${label}: candidate syscall trace was unusable (empty/garbage/unparseable) - failing closed" >&2
-    cat "/tmp/${label}.sys.err" >&2 || true
-    teardown "$label"
-    return 1
-  fi
-  echo "${label}: allowed_exact={127.0.0.1, ::1, ${OWN_IP} (self)${OWN_IP6:+, ${OWN_IP6} (self6)}}" \
-    "packet[dns=${dns} non_allowed_outbound=${ext}] syscall[dns=${sdns} non_allowed_attempts=${sext}]"
+  analyze_pcap "$label" "$OWN_IP" "$OWN_IP6"
   teardown "$label"
-  if [ "$dns" -ne 0 ]; then
-    echo "::error::${label}: candidate attempted name resolution (DNS) - seen on the wire" >&2
-    cat "/tmp/${label}.dnsraw" >&2 || true
+  echo "${label}: allowed_exact={127.0.0.1, ::1, ${OWN_IP} (self)${OWN_IP6:+, ${OWN_IP6} (self6)}}"
+  if [ -s "$SCRATCH/${label}.flagged" ]; then
+    echo "::error::${label}: candidate attempted name resolution (DNS) or an outbound connection to a non-allowed" \
+      "address - seen on the wire" >&2
+    cat "$SCRATCH/${label}.flagged" >&2
     return 1
   fi
-  if [ "$ext" -ne 0 ]; then
-    echo "::error::${label}: candidate attempted an outbound connection (UDP/TCP) to a non-allowed address" \
-      "- seen on the wire" >&2
-    cat "/tmp/${label}.ext" >&2 || true
-    return 1
-  fi
-  if [ "$sdns" -ne 0 ]; then
-    echo "::error::${label}: candidate made a name-resolution syscall (connect/sendto/sendmsg to :53)" >&2
-    grep '^DNS ' "/tmp/${label}.sys.ext" >&2 || true
-    return 1
-  fi
-  if [ "$sext" -ne 0 ]; then
-    echo "::error::${label}: candidate attempted an outbound connection syscall to a non-allowed address" \
-      "(forbidden even if the kernel rejected it before a packet)" >&2
-    grep '^OUT ' "/tmp/${label}.sys.ext" >&2 || true
+  if ! analyze_trace "$label"; then
+    echo "::error::${label}: the syscall trace shows a name-resolution or non-allowed outbound attempt" \
+      "(forbidden even if the kernel rejected it before a packet), or is unusable - failing closed" >&2
     return 1
   fi
 }
@@ -297,44 +214,40 @@ control_a() {
   docker exec fscache-net-ctlopen sh -c 'printf audit-control | nc -u -w 1 203.0.113.1 4444 >/dev/null 2>&1 || true'
   sleep 2
   freeze_capture ctlopen
-  analyze_pcap /tmp/ctlopen.pcap ctlopen "$OWN_IP" "$OWN_IP6"
-  local cdns cext
-  cdns=$(cat /tmp/ctlopen.dnscount)
-  cext=$(cat /tmp/ctlopen.extcount)
-  echo "control A: dns_packets=${cdns} non_allowed_outbound=${cext}"
-  echo "control A flagged flows:"; cat /tmp/ctlopen.ext || true
-  [ "$cdns" -ge 1 ] || fail "control A: startup DNS lookup NOT observed - monitor blind to name resolution"
-  grep -qxF "UDP ${OWN_IP} > 203.0.113.1:4444" /tmp/ctlopen.ext ||
+  analyze_pcap ctlopen "$OWN_IP" "$OWN_IP6"
+  local flagged="$SCRATCH/ctlopen.flagged"
+  echo "control A flagged flows:"; cat "$flagged"
+  grep -q '^DNS ' "$flagged" || fail "control A: startup DNS lookup NOT observed - monitor blind to name resolution"
+  grep -qxF "UDP ${OWN_IP} > 203.0.113.1:4444" "$flagged" ||
     fail "control A: non-DNS UDP to 203.0.113.1:4444 NOT flagged (the audited false negative is not fixed)"
-  grep -qxF "TCP ${OWN_IP} > 10.10.10.10:80" /tmp/ctlopen.ext || fail "control A: private-TCP connect NOT flagged"
-  grep -qxF "TCP ${OWN_IP} > 203.0.113.9:80" /tmp/ctlopen.ext || fail "control A: public-TCP connect NOT flagged"
+  grep -qxF "TCP ${OWN_IP} > 10.10.10.10:80" "$flagged" || fail "control A: private-TCP connect NOT flagged"
+  grep -qxF "TCP ${OWN_IP} > 203.0.113.9:80" "$flagged" || fail "control A: public-TCP connect NOT flagged"
   teardown ctlopen
 }
 
 # A connect on the --internal network is denied before any packet leaves: the capture is blind to it, and only the
-# syscall trace sees the attempt.
+# syscall trace, taken by the candidate's tracer and judged by its analyzer, sees the attempt.
 control_b() {
   echo "-- control B: denied-before-packet connect (syscall attribution) --"
   start_stack ctldenied fscache-nc-denied
   # a loopback ping, so the capture is provably live
   docker exec fscache-net-ctldenied sh -c 'ping -c 1 -W 2 127.0.0.1 >/dev/null 2>&1 || true'
-  docker run --rm --net "container:fscache-net-ctldenied" --cap-add SYS_PTRACE "$NETSHOOT" \
-    sh -c 'strace -f -e trace=connect nc -w 2 203.0.113.7 80' \
-    > /tmp/ctldenied.strace 2>&1 || true
+  docker run --rm --net "container:fscache-net-ctldenied" -v "$TRACE_BIN":/trace:ro -v "$TRACE_OUT":/out \
+    --entrypoint /trace/strace "$NETSHOOT" "${TRACE_FLAGS[@]}" -o /out/ctldenied.strace nc -w 2 203.0.113.7 80 \
+    >/dev/null 2>&1 || true
   sleep 1
   freeze_capture ctldenied
-  analyze_pcap /tmp/ctldenied.pcap ctldenied "$OWN_IP" "$OWN_IP6"
-  docker run --rm -v /tmp:/caps "$NETSHOOT" tshark -r /caps/ctldenied.pcap \
-    -Y 'tcp.flags.syn == 1 && tcp.flags.ack == 0 && ip.dst == 203.0.113.7' \
-    -T fields -e frame.number 2>/dev/null > /tmp/ctldenied.leak
-  if [ -s /tmp/ctldenied.leak ]; then
-    fail "control B: a SYN to 203.0.113.7 WAS emitted - this control is not demonstrating a packetless denial"
+  analyze_pcap ctldenied "$OWN_IP" "$OWN_IP6"
+  if grep -qF '203.0.113.7' "$SCRATCH/ctldenied.packets"; then
+    fail "control B: a packet for 203.0.113.7 WAS emitted - this control is not demonstrating a packetless denial"
   fi
-  grep -qF 'inet_addr("203.0.113.7")' /tmp/ctldenied.strace ||
-    fail "control B: syscall attribution did NOT observe the denied-before-packet connect attempt"
-  echo "control B: packet monitor non_allowed_outbound=$(cat /tmp/ctldenied.extcount) (blind);" \
-    "strace observed the connect():"
-  grep -F 'inet_addr("203.0.113.7")' /tmp/ctldenied.strace | head -n 2 || true
+  local verdict
+  if verdict=$(analyze_trace ctldenied); then
+    fail "control B: the analyzer passed a trace that holds a forbidden attempt"
+  fi
+  grep -qxF 'OUT connect 203.0.113.7:80' <<< "$verdict" ||
+    fail "control B: the analyzer did NOT report the denied-before-packet connect attempt"
+  echo "control B: the capture is blind; the analyzer reports: ${verdict}"
   teardown ctldenied
 }
 
@@ -361,14 +274,14 @@ echo "== phase 2: egress-denied (--internal) network =="
 run_scenario denied fscache-denied
 
 echo "== phase 3: identical cache behavior across policies (status + bytes) =="
-if ! diff -u /tmp/open.summary /tmp/denied.summary; then
+if ! diff -u "$SCRATCH/open.summary" "$SCRATCH/denied.summary"; then
   echo "::error::service behaved differently under egress-denied vs ordinary network (status/bytes mismatch)" >&2
   exit 1
 fi
 
 echo "REQ-PRIV-001-AC1: the candidate was syscall-traced from its first instruction and packet-captured in both" \
   "policies: no DNS and no non-allowed outbound, sent or merely attempted, at startup, under load or idle; identical" \
-  "status codes and bytes across policies. The monitors were proven to catch DNS, non-DNS UDP, TCP SYN and the" \
-  "packetless connect(203.0.113.7:80)."
+  "status codes and bytes across policies. The capture was proven to catch DNS, non-DNS UDP and TCP SYN, and the" \
+  "trace analyzer the packetless connect(203.0.113.7:80)."
 
 echo 'results=[{"ac":"REQ-PRIV-001-AC1","result":"pass"}]' >> "$GITHUB_OUTPUT"

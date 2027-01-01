@@ -2,8 +2,7 @@
 """The persona UAT's model provider: one model call per request line (REQ-UAT-001-AC5).
 
 stdin : one request per line: {"model": str, "system": str, "messages": [{"role", "content"}]}
-stdout: one answer per line: {"usage": {"tokens": N}, "action": ACTION}
-        a tool call adds "assistant" and "tool_use_id"
+stdout: one answer per line: {"usage": {"tokens": N}, "action": ACTION, "assistant": [...], "tool_use_id": str}
         ACTION: {"type": "shell", "command": str} | {"type": "shell", "tool": str, "args": [str]}
                 | {"type": "finish", "findings": [FINDING]}
         FINDING: {"kind": "break"|"tried", "case": 1|2|3, "text": str} | {"kind": "info", "text": str}
@@ -67,21 +66,9 @@ def finding(f):
     return dict(f)
 
 
-def find_action(text):
-    """the first JSON object in the reply that carries an `action` (a reply may wrap it in prose), else None"""
-    dec = json.JSONDecoder()
-    for i, ch in enumerate(text):
-        if ch != "{":
-            continue
-        try:
-            obj, _ = dec.raw_decode(text[i:])
-        except ValueError:
-            continue
-        if isinstance(obj, dict) and "action" in obj:
-            return obj
-
-
 def check_action(obj):
+    if not isinstance(obj, dict):
+        raise BadAction("the tool call's input is not an object")
     kind = obj.get("action")
     if kind == "shell":
         tool = obj.get("tool")
@@ -171,71 +158,73 @@ def tool_call(resp):
     return call
 
 
-def serve():
-    client = None
-    for line in sys.stdin:
-        if not line.strip():
-            continue
-        try:
-            req = json.loads(line)
-        except ValueError:
-            fail("the request is not JSON")
-        if (not isinstance(req, dict) or not isinstance(req.get("model"), str) or not req["model"].strip()
-                or not isinstance(req.get("system"), str) or not isinstance(req.get("messages"), list)
-                or not req["messages"]):
-            fail("the request needs a model, a system prompt and messages")
-        if client is None:
-            import anthropic
-            client = anthropic.Anthropic(max_retries=RETRIES)
-        messages, total, asked, fixes = req["messages"], 0, False, 0
-        while True:
-            resp = create(client, req, messages)
-            text = "".join(b.text for b in resp.content if getattr(b, "type", None) == "text")
-            u = resp.usage
-            tokens = getattr(u, "input_tokens", None), getattr(u, "output_tokens", None)
-            if any(isinstance(t, bool) or not isinstance(t, int) or t < 0 for t in tokens):
-                fail("the reply carries no usable token count")
-            total += tokens[0] + tokens[1]
-            call = tool_call(resp)
-            if call is not None:
-                # the agent replays the turn as received, thinking blocks included, with the tool's result
-                turn = [b.model_dump(mode="json", exclude_none=True) for b in resp.content]
-                try:
-                    if not isinstance(call.input, dict):
-                        raise BadAction("the tool call's input is not an object")
-                    action = check_action(call.input)
-                except BadAction as e:
-                    if fixes == CORRECTIONS:
-                        fail(str(e))
-                    fixes += 1
-                    messages = messages + [{"role": "assistant", "content": turn},
-                                           {"role": "user", "tool_use_id": call.id, "content": str(e),
-                                            "is_error": True}]
-                    continue
-                extra = {"assistant": turn, "tool_use_id": call.id}
-                break
-            obj = find_action(text)
-            if obj is not None:
-                try:
-                    action = check_action(obj)
-                except BadAction as e:
-                    fail(str(e))
-                extra = {}
-                break
+def parse_request(line):
+    try:
+        req = json.loads(line)
+    except ValueError:
+        fail("the request is not JSON")
+    if (not isinstance(req, dict) or not isinstance(req.get("model"), str) or not req["model"].strip()
+            or not isinstance(req.get("system"), str) or not isinstance(req.get("messages"), list)
+            or not req["messages"]):
+        fail("the request needs a model, a system prompt and messages")
+    return req
+
+
+def count_tokens(resp):
+    u = resp.usage
+    tokens = getattr(u, "input_tokens", None), getattr(u, "output_tokens", None)
+    if any(isinstance(t, bool) or not isinstance(t, int) or t < 0 for t in tokens):
+        fail("the reply carries no usable token count")
+    return tokens[0] + tokens[1]
+
+
+def answer(client, req):
+    """-> the one answer line for a request: the model is asked until it calls the act tool with a usable action"""
+    messages, total, asked, fixes = req["messages"], 0, False, 0
+    while True:
+        resp = create(client, req, messages)
+        text = "".join(b.text for b in resp.content if getattr(b, "type", None) == "text")
+        total += count_tokens(resp)
+        call = tool_call(resp)
+        if call is None:
             if asked or getattr(resp, "stop_reason", None) == "refusal":
                 fail("the reply holds no JSON action" + reply_shape(resp, text))
             # a model may end its turn with prose and no action: one corrective turn asks for the action alone
             asked = True
             messages = messages + ([{"role": "assistant", "content": text}] if text.strip() else [])
             messages.append({"role": "user", "content": ASK_ACTION})
-        print(json.dumps(dict({"usage": {"tokens": total}, "action": action}, **extra)), flush=True)
+            continue
+        # the agent replays the turn as received, thinking blocks included, with the tool's result
+        turn = [b.model_dump(mode="json", exclude_none=True) for b in resp.content]
+        try:
+            action = check_action(call.input)
+        except BadAction as e:
+            if fixes == CORRECTIONS:
+                fail(str(e))
+            fixes += 1
+            messages = messages + [{"role": "assistant", "content": turn},
+                                   {"role": "user", "tool_use_id": call.id, "content": str(e), "is_error": True}]
+            continue
+        return {"usage": {"tokens": total}, "action": action, "assistant": turn, "tool_use_id": call.id}
+
+
+def serve():
+    client = None
+    for line in sys.stdin:
+        if not line.strip():
+            continue
+        req = parse_request(line)
+        if client is None:
+            import anthropic
+            client = anthropic.Anthropic(max_retries=RETRIES)
+        print(json.dumps(answer(client, req)), flush=True)
+
 
 try:
     serve()
 except SystemExit:
     raise
 except Exception as e:
-    # the error class and HTTP status, never the message: it can quote a request
     status = getattr(e, "status_code", None) or "none"
     sys.stderr.write("persona-uat-provider-reason: %s HTTP %s\n" % (type(e).__name__, status))
     if type(e).__name__ != "WorkloadIdentityError":

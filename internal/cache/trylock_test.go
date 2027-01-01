@@ -1,33 +1,15 @@
 package cache
 
 import (
-	"path/filepath"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
-
-	"github.com/fosterstack/cache/internal/blobstore"
-	"github.com/fosterstack/cache/internal/metadata"
 )
-
-func newLockTestCache(t *testing.T) *Cache {
-	t.Helper()
-	blobs, err := blobstore.New(t.TempDir())
-	if err != nil {
-		t.Fatalf("blobstore.New: %v", err)
-	}
-	meta, err := metadata.Open(filepath.Join(t.TempDir(), "meta.db"))
-	if err != nil {
-		t.Fatalf("metadata.Open: %v", err)
-	}
-	t.Cleanup(func() { _ = meta.Close() })
-	return New(blobs, meta)
-}
 
 // tryLockKey: when it returns ok, it holds the lock, so a lockKey of the same key waits for the release.
 func TestTryLockKeyHoldsLock(t *testing.T) {
-	c := newLockTestCache(t)
+	c := newTestCache(t)
 	release, ok := c.tryLockKey("k")
 	if !ok {
 		t.Fatal("tryLockKey on an idle key returned ok=false")
@@ -54,7 +36,7 @@ func TestTryLockKeyHoldsLock(t *testing.T) {
 
 // tryLockKey: ok=true means no other caller holds the key; holders never exceeds 1 under contention.
 func TestTryLockKeyExcludesLockKey(t *testing.T) {
-	c := newLockTestCache(t)
+	c := newTestCache(t)
 	const rounds = 20000
 	var holders, tries, bad atomic.Int32
 	enter := func() {

@@ -11,23 +11,15 @@ import (
 	"testing"
 )
 
-// putString stores s under key.
-func putString(t *testing.T, s *Store, key, s2 string) {
-	t.Helper()
-	if _, err := s.Put(key, strings.NewReader(s2)); err != nil {
-		t.Fatalf("Put(%q): %v", key, err)
-	}
-}
-
 // entriesBelowRoot lists every path under the root except +tmp and the root itself.
 func entriesBelowRoot(t *testing.T, s *Store) []string {
 	t.Helper()
 	var out []string
-	err := filepath.WalkDir(s.Root(), func(p string, d fs.DirEntry, err error) error {
+	err := filepath.WalkDir(s.root.Name(), func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
-		rel, _ := filepath.Rel(s.Root(), p)
+		rel, _ := filepath.Rel(s.root.Name(), p)
 		if rel == "." {
 			return nil
 		}
@@ -59,7 +51,7 @@ func TestDeleteRemovesEmptiedDirectoriesMaven(t *testing.T) {
 		keys = append(keys, dir+"/buildinfo.xml", dir+"/app.jar")
 	}
 	for _, k := range keys {
-		putString(t, s, k, "data "+k)
+		put(t, s, k, "data "+k)
 	}
 	for _, k := range keys {
 		if err := s.Delete(k); err != nil {
@@ -69,14 +61,14 @@ func TestDeleteRemovesEmptiedDirectoriesMaven(t *testing.T) {
 	if left := entriesBelowRoot(t, s); len(left) != 0 {
 		t.Errorf("entries left under the root: %v", left)
 	}
-	mustExist(t, s.Root())
+	mustExist(t, s.root.Name())
 }
 
 // Empty directories: the walk up stops at the first directory that is not empty.
 func TestDeleteKeepsNonEmptyParent(t *testing.T) {
 	s := newTestStore(t)
-	putString(t, s, "a/b/c/one.jar", "1")
-	putString(t, s, "a/b/c/two.jar", "2")
+	put(t, s, "a/b/c/one.jar", "1")
+	put(t, s, "a/b/c/two.jar", "2")
 	if err := s.Delete("a/b/c/one.jar"); err != nil {
 		t.Fatal(err)
 	}
@@ -95,15 +87,17 @@ func TestDeleteKeepsNonEmptyParent(t *testing.T) {
 	if left := entriesBelowRoot(t, s); len(left) != 0 {
 		t.Errorf("entries left under the root: %v", left)
 	}
-	mustExist(t, filepath.Join(s.Root(), "+tmp"))
+	mustExist(t, filepath.Join(s.root.Name(), "+tmp"))
 }
 
-// Empty directories: a key whose blob sits where another key's directory would go is never removed by a Delete of a missing key.
+// Empty directories: deleting a missing key never removes a blob that sits where the key's directory would go.
 func TestDeleteMissingKeyNeverRemovesOtherBlob(t *testing.T) {
 	s := newTestStore(t)
-	putString(t, s, "ab", "payload")
-	_ = s.Delete("ab/ab") // any result is fine; the file must survive
-	mustExist(t, filepath.Join(s.Root(), "ab", "ab"))
+	put(t, s, "ab", "payload")
+	if err := s.Delete("ab/ab"); err != nil {
+		t.Errorf("Delete of the missing key ab/ab: %v", err)
+	}
+	mustExist(t, filepath.Join(s.root.Name(), "ab", "ab"))
 	rc, _, err := s.Get("ab")
 	if err != nil {
 		t.Fatalf("Get(ab): %v", err)
@@ -114,18 +108,21 @@ func TestDeleteMissingKeyNeverRemovesOtherBlob(t *testing.T) {
 // Empty directories: deleting a missing key leaves the directories of other keys alone.
 func TestDeleteMissingKeyLeavesOtherDirectories(t *testing.T) {
 	s := newTestStore(t)
-	putString(t, s, "x/y/keep.bin", "k")
-	_ = s.Delete("x/y/missing.bin")
-	_ = s.Delete("x/z/missing.bin")
+	put(t, s, "x/y/keep.bin", "k")
+	for _, missing := range []string{"x/y/missing.bin", "x/z/missing.bin"} {
+		if err := s.Delete(missing); err != nil {
+			t.Errorf("Delete of the missing key %s: %v", missing, err)
+		}
+	}
 	rc, _, err := s.Get("x/y/keep.bin")
 	if err != nil {
 		t.Fatalf("Get: %v", err)
 	}
 	_ = rc.Close()
-	mustExist(t, filepath.Join(s.Root(), "x", "y", "ke"))
+	mustExist(t, filepath.Join(s.root.Name(), "x", "y", "ke"))
 }
 
-// Empty directories: removing emptied directories never makes a concurrent Put in the same key directory fail or lose bytes.
+// Empty directories: removing them never makes a concurrent Put in the same key directory fail or lose bytes.
 func TestDeleteEmptyDirsConcurrentWithPut(t *testing.T) {
 	s := newTestStore(t)
 	const workers, iters = 16, 300

@@ -134,6 +134,8 @@ If you use Docker Desktop, `docker debug <container>` opens a shell in an attach
 
 ## Build and run from source
 
+The data directory, `./data` by default, must be on a case-sensitive filesystem, and a Mac's usual disk isn't one. On a Mac, add a volume named `fscache` in Disk Utility with the format `APFS (Case-sensitive)`, and put `FSCACHE_DATA_DIR=/Volumes/fscache/data` in front of `./fscache` in the last command.
+
 Put a password of your own in place of `change-me`. This server listens on this machine only:
 
 ```sh

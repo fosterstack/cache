@@ -77,15 +77,15 @@ func TestLeastRecentlyUsedOrdering(t *testing.T) {
 	time.Sleep(2 * time.Millisecond)
 	mustRecord(t, s, "newest", 1)
 
-	lru, err := s.LeastRecentlyUsed(2)
+	lru, err := s.LeastRecentlyUsed()
 	if err != nil {
 		t.Fatalf("LeastRecentlyUsed: %v", err)
 	}
-	if len(lru) != 2 {
-		t.Fatalf("got %d entries, want 2", len(lru))
+	if len(lru) != 3 {
+		t.Fatalf("got %d entries, want 3", len(lru))
 	}
-	if lru[0].Key != "oldest" || lru[1].Key != "middle" {
-		t.Fatalf("order = %v, want [oldest, middle]", lru)
+	if lru[0].Key != "oldest" || lru[1].Key != "middle" || lru[2].Key != "newest" {
+		t.Fatalf("order = %v, want [oldest, middle, newest]", lru)
 	}
 }
 
@@ -100,7 +100,7 @@ func TestTouchUpdatesRecencyNotSize(t *testing.T) {
 		t.Fatalf("Touch: %v", err)
 	}
 
-	lru, err := s.LeastRecentlyUsed(2)
+	lru, err := s.LeastRecentlyUsed()
 	if err != nil {
 		t.Fatalf("LeastRecentlyUsed: %v", err)
 	}

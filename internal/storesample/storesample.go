@@ -12,10 +12,8 @@ package storesample
 import (
 	"errors"
 	"log/slog"
-	"math/rand/v2"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -41,17 +39,15 @@ type ProbeFile interface {
 	Write([]byte) (int, error)
 	Sync() error
 	Close() error
+	Name() string
 }
 
 // Deps are the injectable operating-system seams. Zero fields use the real ones.
 type Deps struct {
 	Statfs    func(dir string) (availBytes uint64, err error)
-	OpenProbe func(path string) (ProbeFile, error)
+	OpenProbe func(dir string) (ProbeFile, error)
 	Remove    func(path string) error
 	Now       func() time.Time
-	// Sweep removes leftover probe files at start (a probe whose cleanup failed,
-	// then a clean restart); the default removes root-level .tmp-probe-* files.
-	Sweep func(dir string)
 }
 
 // Options tune the sampler; zero values use the defaults.
@@ -89,9 +85,12 @@ func New(dir string, d Deps, o Options) *Sampler {
 		d.Statfs = realStatfs
 	}
 	if d.OpenProbe == nil {
-		d.OpenProbe = func(path string) (ProbeFile, error) {
-			// #nosec G304 -- path is the sampler's own probe name inside the data directory
-			return os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+		d.OpenProbe = func(dir string) (ProbeFile, error) {
+			f, err := os.CreateTemp(dir, probePrefix+"*")
+			if err != nil {
+				return nil, err
+			}
+			return f, nil
 		}
 	}
 	if d.Remove == nil {
@@ -99,9 +98,6 @@ func New(dir string, d Deps, o Options) *Sampler {
 	}
 	if d.Now == nil {
 		d.Now = time.Now
-	}
-	if d.Sweep == nil {
-		d.Sweep = sweepProbeFiles
 	}
 	if o.Fresh == 0 {
 		o.Fresh = DefaultFresh
@@ -121,7 +117,7 @@ func New(dir string, d Deps, o Options) *Sampler {
 // Start takes the first sample and waits for it (the server does not accept
 // requests before the gauges hold a measured value).
 func (s *Sampler) Start() {
-	s.d.Sweep(s.dir)
+	sweepProbeFiles(s.dir)
 	ch := s.refreshIfNeeded()
 	if ch != nil {
 		<-ch
@@ -171,12 +167,6 @@ type result struct {
 
 // refreshIfNeeded starts a refresh when the sample is missing, expired or
 // stale and none is running; it returns the channel to wait on, or nil.
-//
-// busy is owned by the measuring goroutine alone: it is set when the goroutine
-// starts and cleared when the goroutine really returns, so a probe stuck past
-// its limit keeps the single slot. The limit only decides when to PUBLISH
-// "not writable"; if the probe finishes later, its real result is published
-// then (limited marks that case).
 func (s *Sampler) refreshIfNeeded() <-chan struct{} {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -220,14 +210,8 @@ func (s *Sampler) refreshIfNeeded() <-chan struct{} {
 }
 
 // finish claims the refresh and publishes its sample in ONE critical section, so
-// no ordering window exists. The first finisher publishes: the measuring
-// goroutine normally, or the limit when the probe is still running ("not
-// writable"). The measuring goroutine ALWAYS releases the slot here; when it
-// finishes after the limit has fired, its answer is published as "not writable"
-// with its own free bytes, so a probe that took longer than the limit never
-// reads writable. A finisher of an older refresh finds it already published and
-// does nothing. It reports whether it was the first finisher of rf (the one
-// that closes rf.done).
+// no ordering window exists. It reports whether it was the first finisher of rf
+// (the one that closes rf.done).
 func (s *Sampler) finish(rf *refresh, r result, limit bool) (first bool) {
 	s.mu.Lock()
 	first = !rf.published
@@ -284,27 +268,15 @@ var errProbeLimit = errors.New("the writability probe took longer than its limit
 // data directory. The sync is deliberate: without it a full disk can accept
 // the byte into the page cache and report writable.
 func (s *Sampler) probe() error {
-	path := filepath.Join(s.dir, probePrefix+strconv.FormatUint(rand.Uint64(), 16))
-	f, err := s.d.OpenProbe(path)
+	f, err := s.d.OpenProbe(s.dir)
 	if err != nil {
 		return err // a failed open establishes no ownership of the path: nothing is removed
 	}
-	var first error
-	if _, err := f.Write([]byte{0}); err != nil {
-		first = err
+	_, err = f.Write([]byte{0})
+	if err == nil {
+		err = f.Sync()
 	}
-	if first == nil {
-		if err := f.Sync(); err != nil {
-			first = err
-		}
-	}
-	if err := f.Close(); err != nil && first == nil {
-		first = err
-	}
-	if err := s.d.Remove(path); err != nil && first == nil {
-		first = err
-	}
-	return first
+	return errors.Join(err, f.Close(), s.d.Remove(f.Name()))
 }
 
 // sweepProbeFiles removes the regular files named .tmp-probe-* directly in dir:

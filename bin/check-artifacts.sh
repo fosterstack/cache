@@ -1,24 +1,9 @@
 #!/usr/bin/env bash
 # bin/check-artifacts.sh --digests FILE --images DIR --archives DIR --out DIR
-# The release-artifact checks on the exact candidates, run by the candidate job of .github/workflows/ci.yml before the
-# candidate is pushed, and so on every build that reaches it.
-#   REQ-PLAT-001-AC1  each linux/amd64 binary (fscache, fscache-fips) of the archives executes: it starts, answers
-#                     /healthz and round-trips a key
-#   REQ-FIPS-001-AC1  fscache-fips embeds the module selection GOFIPS140=<id of build/locks/fips-module.txt> in its
-#                     build info and fscache embeds none
-#   REQ-FIPS-002-AC1  three runtime postures read from /statusz: the -fips build names the validated module, the
-#                     standard build is off, and the standard build with GODEBUG=fips140=on reports its true state
-#                     and never claims the validated module or a certificate
-#   REQ-FIPS-001-AC2  that forced-standard build is not a validated-module build: the module check of AC1 rejects it
-#   REQ-PLAT-003-AC1  the production and the -fips image run no shell at any probed path
-#   REQ-PLAT-002-AC1  the production and the -fips image archives carry both linux/amd64 and linux/arm64, and the
-#                     image serves cache traffic here
-# Writes OUT/artifacts-result.json naming both candidate digests and every AC asserted. The certificate number is
-# never written.
+# The release-artifact checks on the exact candidates, run by CI before the candidate is pushed: REQ-PLAT-001-AC1,
+# REQ-PLAT-002-AC1, REQ-PLAT-003-AC1, REQ-FIPS-001-AC1 and AC2, REQ-FIPS-002-AC1. Writes OUT/artifacts-result.json
+# naming both candidate digests and the criteria asserted; the certificate number is never written.
 set -euo pipefail
-LGROOT=$PWD
-# every request to the cache under test goes through the loopback helper (REQ-SUP-001-AC24)
-lg() { (cd "$LGROOT" && sh bin/loopback-get.sh "$@"); }
 # an OCI layout directory has oci-layout and an index.json; a docker-save tarball or any other directory is refused
 is_layout() { [ -d "$1" ] && [ -f "$1/oci-layout" ] && [ -f "$1/index.json" ]; }
 usage() { echo "usage: check-artifacts.sh --digests FILE --images DIR --archives DIR --out DIR" >&2; exit 2; }
@@ -74,24 +59,24 @@ passed() { checks=$(jq -c --arg ac "$1" --arg s "$2" '. + [{ac: $ac, subject: $s
 healthy() {
   local pid=${2:-}
   for _ in $(seq 20); do
-    lg -sf --max-time 2 "http://127.0.0.1:$1/healthz" > /dev/null && return 0
+    curl -sf --max-time 2 "http://127.0.0.1:$1/healthz" > /dev/null && return 0
     if [ -n "$pid" ] && ! kill -0 "$pid" > /dev/null 2>&1; then return 1; fi
     sleep 0.5
   done
   return 1
 }
 roundtrip() {
-  lg -sf ${3:+-u "$3"} -X PUT --data-binary "$2" "http://127.0.0.1:$1/acckey" > /dev/null &&
-    [ "$(lg -sf ${3:+-u "$3"} "http://127.0.0.1:$1/acckey")" = "$2" ]
+  curl -sf ${3:+-u "$3"} -X PUT --data-binary "$2" "http://127.0.0.1:$1/acckey" > /dev/null &&
+    [ "$(curl -sf ${3:+-u "$3"} "http://127.0.0.1:$1/acckey")" = "$2" ]
 }
 # the posture as one string, boolean first: it is compared whole, so the boolean and the note are checked together
 posture() {
-  lg -sf --max-time 5 "http://127.0.0.1:$1/statusz" | jq -r 'if type == "object" and (.fips140 | type) == "boolean"
+  curl -sf --max-time 5 "http://127.0.0.1:$1/statusz" | jq -r 'if type == "object" and (.fips140 | type) == "boolean"
     and (.fips140_note | type) == "string" then "\(.fips140)|\(.fips140_note)|end" else "unreadable" end'
 }
 
 # The images and archives are the ones Build recorded (re-derived from digests.json), before anything is extracted,
-# loaded or executed; the bind also lists the files of each layout docker may be given (REQ-SUP-001-AC39).
+# loaded or executed (REQ-SUP-001-AC39).
 python3 bin/check-bind.py --digests "$digests" --images "$images" --archives "$archives" || exit 1
 
 # the amd64 binaries out of the archives: the bind above proved the four Linux archives are there (REQ-PLAT-001-AC1)

@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# proves: REQ-REFRESH-001-AC45
+# proves: REQ-REFRESH-001-AC45, REQ-REFRESH-001-AC51, REQ-PROMOTE-001-AC9
 # Runs steps and scripts of ci.yml and build.sh against stand-ins, instead of reading the workflow's text: the
 # concurrency expressions, the candidate's OSV and tag steps, build.sh's refusals, the two
-# test stages (which packages each runs, with which profile) and the two coverage gates.
+# test stages (which packages each runs, with which profile), the two coverage gates and Promote's cleanup.
 # It exists because a workflow that merely looks right can still lose a run, miss a package or pass a red gate.
 # Needs bash and python3 with PyYAML.
 set -euo pipefail
@@ -632,7 +632,7 @@ def check_r2_tar(d, base):   # the tar step makes the tars and .id files and pri
 
 WOLFI_WF = "/.github/workflows/wolfi-refresh.yml"
 WOLFI_GATE = "${{ steps.refresh.outputs.changed == 'true' }}"
-WOLFI_STEPS = ["clone main", "use the Go that go.mod names", "install apko", "log in to ghcr.io",
+WOLFI_STEPS = ["clone main", "skopeo is on the runner image", "use the Go that go.mod names", "log in to ghcr.io",
                "refresh the inputs", "get the token that pushes the branch and opens the pull request",
                "open the pull request into main"]
 WOLFI_TOKEN = "steps.app-token.outputs.token"
@@ -661,12 +661,14 @@ def check_wolfi_workflow(d, base):   # the shape of the workflow: triggers, perm
     if "actions/checkout" in text: fail("the workflow still uses actions/checkout")
     if "steps.open" in text or "id: open" in text or "number=" in text:
         fail("the open-pull-request step or its output is still there")
-    clone, go, apko, login, refresh, mint, branch = steps
+    clone, skopeo, go, login, refresh, mint, branch = steps
     if "uses" in clone or "if" in clone or "env" in clone: fail("the clone step is not a plain run step")
+    if set(skopeo) != {"name", "run"} or run_of(skopeo).strip() != "command -v skopeo":
+        fail("the skopeo step is not the plain `command -v skopeo` run step: %s" % skopeo)
     if go["uses"].split("@")[0] != "actions/setup-go" or "if" in go or set(go) != {"name", "uses", "with"}:
         fail("the setup-go step is not named, unconditional and made of name, uses and with alone")
     if go["with"] != {"go-version-file": "go.mod", "cache": False}: fail("setup-go with: %s" % go["with"])
-    if "if" in apko or "if" in login: fail("apko or login step has an if")
+    if "if" in login: fail("the login step has an if")
     if login.get("env") != {"REGISTRY_TOKEN": "${{ github.token }}"}:
         fail("the login step's env is not REGISTRY_TOKEN: github.token")
     login_command = 'skopeo login ghcr.io --username "$GITHUB_ACTOR" --password-stdin <<< "$REGISTRY_TOKEN"'
@@ -777,6 +779,19 @@ def check_wolfi_open(d, base):   # the open-pull-request check is the first thin
                     if out != ("changed=true\n" if change else ""): fail("%s: GITHUB_OUTPUT is %r" % (what, out))
             finally: shutil.rmtree(scratch, ignore_errors=True)
 
+def check_wolfi_failed(d, base):   # a refresh that fails fails the job, so no pull request step runs
+    step = wolfi_step(base, "refresh the inputs")
+    scratch = tempfile.mkdtemp(prefix="ciw-wfail."); ws = scratch + "/ws"
+    try:
+        os.makedirs(ws + "/.github/scripts")
+        wolfi_stubs(scratch, gh=GH_LIST_STUB, go='echo /goroot\n', git='echo " M build/locks/host-tools.lock"\n')
+        open(ws + "/.github/scripts/refresh.sh", "w").write("#!/bin/bash\nexit 1\n")
+        os.chmod(ws + "/.github/scripts/refresh.sh", 0o755)
+        r, _ = wolfi_run(step, scratch, ws, {"GH_TOKEN": "t", "WANT_TOKEN": "t", "GH_JSON": "[]", "GH_FAIL": ""})
+        if r.returncode == 0: fail("the step succeeded after refresh.sh failed")
+        if open(scratch + "/out").read(): fail("GITHUB_OUTPUT was written after refresh.sh failed")
+    finally: shutil.rmtree(scratch, ignore_errors=True)
+
 def check_wolfi_clone(d, base):   # the first step takes main by a plain shallow clone, with no credential
     step = wolfi_step(base, "clone main"); text = run_of(step)
     if wolfi_job(base)["steps"][0].get("name") != "clone main": fail("the clone is not the first step")
@@ -827,7 +842,8 @@ BRANCH_STUBS = dict(
        '  *) exit 3;;\nesac\n',
     # ls-files and diff are git's own, on a work tree the refresh changed: VERSION is listed only if bumped;
     # ls-remote prints the tag lines the case wrote to $RUNNER_TEMP/tags, or fails as a network error would
-    git='case "$1" in rev-parse) echo ' + PARENT + ';; ls-files|diff) exec ' + shutil.which("git") + ' "$@";;\n'
+    git='case "$1" in rev-parse) echo ' + PARENT + ';; ls-files) exec ' + shutil.which("git") + ' "$@";;\n'
+        '  -c) [ "$2 $3" = "core.quotePath=false diff" ] || exit 3; exec ' + shutil.which("git") + ' "$@";;\n'
         '  ls-remote) [ -z "$FAIL_LS_REMOTE" ] || exit 128; cat "$RUNNER_TEMP/tags";; esac\n',
     python3='[ "$4" != commit-input ] || echo "{}" > "$7"\n')
 
@@ -877,6 +893,8 @@ def check_wolfi_branch(d, base):   # VERSION's patch bump when a release is need
             for f in (image_lock, tool_lock, recipe): open(ws + "/" + f, "w").write("old\n")
             if not os.path.exists(base + "/bin/nothing-to-release.sh"): fail("bin/nothing-to-release.sh is missing")
             shutil.copy(base + "/bin/nothing-to-release.sh", ws + "/bin/")
+            os.makedirs(ws + "/.github/scripts")
+            shutil.copy(base + "/.github/scripts/version.sh", ws + "/.github/scripts/")
             subprocess.run("git init -q . && git add -A && git -c user.name=t -c user.email=t@t commit -qm x",
                            shell=True, cwd=ws, check=True)
             for f in changed: open(ws + "/" + f, "w").write("new\n")
@@ -934,7 +952,8 @@ def check_wolfi_branch(d, base):   # VERSION's patch bump when a release is need
                                  "--body-file", scratch + "/summary.md"]: fail("%s: the pr call is %s" % (what, c))
                 elif c[0] != "git": fail("%s: an unexpected call %s" % (what, c))
             if got != calls_want: fail("%s: the calls are %s, want %s" % (what, got, calls_want))
-            if any(c[0] == "git" and c[1] not in ("rev-parse", "ls-files", "ls-remote", "diff") for c in calls):
+            if any(c[0] == "git" and c[1] not in ("rev-parse", "ls-files", "ls-remote")
+                   and c[1:4] != ["-c", "core.quotePath=false", "diff"] for c in calls):
                 fail("%s: an unexpected git call" % what)
         finally: shutil.rmtree(scratch, ignore_errors=True)
 
@@ -1117,14 +1136,189 @@ def check_crane_persona_copy(d, base):   # the persona job copies the candidate 
     if not (lines.index(want[0]) < lines.index(want[1]) < lines.index(want[2])):
         fail("the persona copy lines are out of order: %s" % lines)
 
+PKG = "orgs/fosterstack/packages/container/cache-candidates/versions"
+# stand-ins for gh and skopeo over one state file: it answers only the calls the cleanup needs, refuses to delete what
+# is not there, and fails the delete numbered fail_at
+CLEAN_STUB = """#!/usr/bin/env -S python3 -I -S
+import json, os, subprocess, sys
+PKG, path = %r, os.environ["STATE"]
+s, a = json.load(open(path)), sys.argv[1:]
+def end(rc, out=""):
+    json.dump(s, open(path, "w")); sys.stdout.write(out); sys.exit(rc)
+def refuse(why):
+    s["refused"].append(why + ": " + " ".join(sys.argv)); end(1)
+if sys.argv[0].endswith("skopeo"):
+    digest = a[-1].partition("docker://ghcr.io/fosterstack/cache-candidates@")[2]
+    if a[0] != "inspect" or "--raw" not in a: refuse("skopeo call")
+    for v in s["versions"]:
+        if v["name"] != digest: continue
+        parts = [{"digest": d} for d in v["parts"]]
+        end(0, json.dumps({"manifests": parts} if parts else {}))
+    end(1)
+paged, method, jq, url = False, "GET", None, None
+if a[:1] != ["api"]: refuse("gh call")
+rest = iter(a[1:])
+for x in rest:
+    if x == "--paginate": paged = True
+    elif x in ("-X", "--method"): method = next(rest)
+    elif x in ("--jq", "-q"): jq = next(rest)
+    elif url is None and not x.startswith("-"): url = x
+    else: refuse("gh argument")
+if method == "GET" and url == PKG:
+    all_ = [{"id": v["id"], "name": v["name"], "metadata": {"container": {"tags": v["tags"]}}} for v in s["versions"]]
+    pages = [all_[i:i + 3] for i in range(0, len(all_), 3)]
+    pages = pages if paged else pages[:1]
+    if jq is None: end(0, json.dumps([v for p in pages for v in p]))
+    end(0, "".join(subprocess.run(["jq", "-r", jq], input=json.dumps(p), capture_output=True, text=True,
+                                  check=True).stdout for p in pages))
+tagref = "repos/fosterstack/cache/git/refs/tags/"
+if method != "DELETE" or not (url.startswith(PKG + "/") or url.startswith(tagref)): refuse("gh request")
+s["deletes"] += 1
+if s["deletes"] == s["fail_at"]: end(1)
+if url.startswith(tagref):
+    t = url[len(tagref):]
+    if t not in s["tags"]: end(1)
+    s["tags"].remove(t); s["log"].append("tag " + t)
+else:
+    got = [v for v in s["versions"] if str(v["id"]) == url[len(PKG) + 1:]]
+    if not got: end(1)
+    s["versions"].remove(got[0]); s["log"].append("image " + got[0]["name"])
+end(0)
+""" % PKG
+
+def clean_step(base):
+    steps = yaml.safe_load(open(base + "/.github/workflows/promote.yml").read())["jobs"]["finish"]["steps"]
+    i = find(steps, lambda s: str(s.get("name", "")).startswith("delete the CI tags"), "named delete the CI tags...")
+    return steps, i
+
+def clean_scenario(scratch):   # the checkout of the start commit, and what the repository and the package hold
+    ws = scratch + "/ws"; os.makedirs(ws)
+    genv = dict(os.environ, HOME=scratch, GIT_CONFIG_NOSYSTEM="1", GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t.test",
+                GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t.test")
+    def git(*a):
+        return subprocess.run(["git"] + list(a), cwd=ws, env=genv, check=True, capture_output=True,
+                              text=True).stdout.strip()
+    tags, ci = [], {}
+    def commit(key, *merge):
+        if merge: git("merge", "-q", "--no-ff", "-m", key, *merge)
+        else: git("commit", "-q", "--allow-empty", "-m", key)
+        ci[key] = "0.5.0-g" + git("rev-parse", "--short=7", "HEAD")
+        git("tag", ci[key]); tags.append(ci[key])
+    def plain(t): git("tag", t); tags.append(t)
+    git("init", "-q", "-b", "develop")
+    commit("old"); plain("v0.4.0"); plain("nightly")
+    commit("older")
+    git("checkout", "-q", "-b", "side"); commit("side")
+    git("checkout", "-q", "develop"); commit("mainline")
+    commit("merge", "side")
+    commit("start"); plain("v0.5.0"); start = git("rev-parse", "HEAD")
+    commit("newer")
+    git("checkout", "-q", "-b", "unmerged", start); commit("unmerged")
+    git("checkout", "-q", "--detach", start)
+    versions = []
+    def version(name, vtags, parts=()):
+        versions.append({"id": 100 + len(versions), "name": "sha256:" + name, "tags": list(vtags),
+                         "parts": ["sha256:" + p for p in parts]})
+    def image(key, parts, fips_parts, extra=()):
+        version(key, [ci[key]] + list(extra), parts)
+        version(key + "-fips", [ci[key] + "-fips"], fips_parts)
+        for p in list(parts) + list(fips_parts):
+            if "sha256:" + p not in [v["name"] for v in versions]: version(p, [])
+    image("old", ["old-part", "shared-with-start"], ["old-fips-part"])
+    image("older", ["older-part"], ["older-fips-part"], extra=[ci["unmerged"] + "-also"])
+    image("side", ["side-part", "shared-by-two-deleted"], ["side-fips-part"])
+    image("mainline", ["mainline-part", "shared-by-two-deleted"], ["mainline-fips-part"])
+    image("merge", ["merge-part"], ["merge-fips-part"])
+    for key in ("start", "newer", "unmerged"):
+        image(key, [key + "-part"] + (["shared-with-start"] if key == "start" else []), [key + "-fips-part"])
+    version("named-by-no-index", [])
+    gone = ["old", "older", "side", "mainline", "merge"]
+    gone_images = {"sha256:" + n for k in gone for n in (k + "-fips", k + "-fips-part")}
+    gone_images |= {"sha256:" + n for n in ("old", "old-part", "side", "side-part", "mainline", "mainline-part",
+                                            "shared-by-two-deleted", "merge", "merge-part")}
+    want = {"tags": sorted(set(tags) - {ci[k] for k in gone}),
+            "images": sorted(v["name"] for v in versions if v["name"] not in gone_images)}
+    state = {"versions": versions, "tags": tags, "log": [], "refused": [], "deletes": 0, "fail_at": 0}
+    return ws, genv, start, state, want
+
+def clean_run(step, scratch, ws, genv, start, state, fail_at=0):   # one Promote run's step on a fresh checkout
+    for t in subprocess.run(["git", "tag"], cwd=ws, env=genv, capture_output=True, text=True).stdout.split():
+        if t not in state["tags"]:
+            subprocess.run(["git", "tag", "-d", t], cwd=ws, env=genv, check=True, stdout=subprocess.DEVNULL)
+    state.update(log=[], deletes=0, fail_at=fail_at)
+    json.dump(state, open(scratch + "/state", "w"))
+    env = dict(genv, PATH=scratch + "/bin:" + os.environ.get("PATH", "/usr/bin:/bin"), STATE=scratch + "/state",
+               GITHUB_ACTIONS="true", GITHUB_WORKSPACE=ws, GITHUB_REPOSITORY="fosterstack/cache", GITHUB_SHA=start,
+               GITHUB_ACTOR="ci", RUNNER_TEMP=scratch)
+    for k, v in (("REPO", "fosterstack/cache"), ("GH_TOKEN", "token")):
+        if k in (step.get("env") or {}): env[k] = v
+    r = subprocess.run(bash_of(step) + [run_of(step)], cwd=ws, env=env, capture_output=True, text=True, timeout=60)
+    state.clear(); state.update(json.load(open(scratch + "/state")))
+    if state["refused"]: fail("a call the cleanup has no need of: %s" % state["refused"][0])
+    return r
+
+def clean_setup(scratch):
+    os.makedirs(scratch + "/bin")
+    for n in ("gh", "skopeo"):
+        open(scratch + "/bin/" + n, "w").write(CLEAN_STUB); os.chmod(scratch + "/bin/" + n, 0o755)
+    return clean_scenario(scratch)
+
+def clean_left(state, want, when):
+    got = {"tags": sorted(state["tags"]), "images": sorted(v["name"] for v in state["versions"])}
+    for k in got:
+        lost, kept = sorted(set(want[k]) - set(got[k])), sorted(set(got[k]) - set(want[k]))
+        if lost or kept: fail("%s: %s wrongly deleted %s, wrongly left %s" % (when, k, lost, kept))
+
+def check_clean_checkout(d, base):
+    steps, i = clean_step(base)
+    pins = {s["uses"] for j in yaml.safe_load(open(base + "/.github/workflows/promote.yml").read())["jobs"].values()
+            for s in j["steps"] if str(s.get("uses", "")).startswith("actions/checkout@")}
+    co = [s for s in steps[:i] if str(s.get("uses", "")).startswith("actions/checkout@")]
+    if len(co) != 1: fail("job finish has %d checkout steps before the cleanup, want 1" % len(co))
+    want = {"ref": "${{ github.sha }}", "fetch-depth": 0, "persist-credentials": False}
+    if len(pins) != 1 or co[0].get("with") != want:
+        fail("the checkout is not the file's pinned one with %s: %s" % (want, co[0].get("with")))
+
+def check_clean_choice(d, base):   # which tags and images go; then a run with nothing left
+    steps, i = clean_step(base)
+    scratch = tempfile.mkdtemp(prefix="ciw-clean.")
+    try:
+        ws, genv, start, state, want = clean_setup(scratch)
+        r = clean_run(steps[i], scratch, ws, genv, start, state)
+        if r.returncode != 0: fail("the step exits %d: %s" % (r.returncode, r.stderr.strip()[-160:]))
+        clean_left(state, want, "after one run")
+        kinds = [l.split()[0] for l in state["log"]]
+        if kinds != sorted(kinds): fail("a git tag is deleted before the images: %s" % kinds)
+        r = clean_run(steps[i], scratch, ws, genv, start, state)
+        if r.returncode != 0 or state["log"]:
+            fail("a run with nothing left exits %d and deletes %s" % (r.returncode, state["log"]))
+    finally: shutil.rmtree(scratch, ignore_errors=True)
+
+def check_clean_rerun(d, base):   # an image, a part or a git tag delete fails once: that run fails, the next finishes
+    steps, i = clean_step(base)
+    for point in ("the first delete", "the second delete", "a git tag delete"):
+        scratch = tempfile.mkdtemp(prefix="ciw-clean.")
+        try:
+            ws, genv, start, state, want = clean_setup(scratch)
+            images = len(state["versions"]) - len(want["images"])
+            n = {"the first delete": 1, "the second delete": 2, "a git tag delete": images + 2}[point]
+            r = clean_run(steps[i], scratch, ws, genv, start, state, fail_at=n)
+            if r.returncode == 0: fail("%s failed and the step passed" % point)
+            r = clean_run(steps[i], scratch, ws, genv, start, state)
+            if r.returncode != 0: fail("the rerun after %s failed exits %d" % (point, r.returncode))
+            clean_left(state, want, "the rerun after %s failed" % point)
+        finally: shutil.rmtree(scratch, ignore_errors=True)
+
 CHECKS = {"agone": check_a_gone, "alint": check_a_lint, "aems": check_a_ems, "agrype": check_a_grype,
           "codeql": check_codeql, "c9": check_c9, "d3": check_d3, "d6": check_d6, "stages": check_stages,
           "gates": check_gates, "uploads": check_uploads,
           "r3": check_r3, "r2summary": check_r2_summary, "relsummary": check_release_summary, "r2tar": check_r2_tar,
-          "wshape": check_wolfi_workflow, "wopen": check_wolfi_open, "wclone": check_wolfi_clone,
-          "wbranch": check_wolfi_branch, "r3tripwire": check_r3_tripwire, "r4names": check_r4_names,
+          "wshape": check_wolfi_workflow, "wopen": check_wolfi_open, "wfail": check_wolfi_failed,
+          "wclone": check_wolfi_clone, "wbranch": check_wolfi_branch,
+          "r3tripwire": check_r3_tripwire, "r4names": check_r4_names,
           "cranepush": check_crane_candidate_push, "cranecompare": check_crane_release_compare,
-          "cranepersona": check_crane_persona_copy}
+          "cranepersona": check_crane_persona_copy,
+          "cleancheckout": check_clean_checkout, "cleanchoice": check_clean_choice, "cleanrerun": check_clean_rerun}
 def check(name, base):
     if name not in CHECKS: fail("unknown check " + name)
     CHECKS[name](load(base), base)
@@ -1133,7 +1327,8 @@ if __name__ == "__main__": check(sys.argv[2], sys.argv[3])
 PY
 chk() { python3 -I "$work/ciw.py" chk "$@" 2>&1 | head -c 300; return "${PIPESTATUS[0]}"; }
 for c in agone alint aems agrype codeql c9 d3 d6 stages gates uploads r3 r2summary relsummary r2tar \
-  wshape wopen wclone wbranch r3tripwire r4names cranepush cranecompare cranepersona; do
+  wshape wopen wfail wclone wbranch r3tripwire r4names cranepush cranecompare cranepersona \
+  cleancheckout cleanchoice cleanrerun; do
   if out=$(chk "$c" "$root"); then ok "real repository: check $c"; else bad "real repository: check $c -> $out"; fi
 done
 

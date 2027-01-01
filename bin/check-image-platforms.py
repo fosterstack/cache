@@ -1,11 +1,9 @@
-"""bin/check-image-platforms.py IMAGE: the platforms an OCI image carries (REQ-PLAT-002-AC1: both platform entries exist). IMAGE is an OCI layout
-DIRECTORY (PR 2's images/<variant>/: oci-layout, index.json, blobs/sha256/) or, for a tool that still holds a tarball, an OCI archive of it.
-Reads index.json; an image index descriptor is followed to its blob; a descriptor with a platform is an image manifest, and it counts only when
-the manifest blob it names is present and hashes to its name, names a config blob that is present, hashes to its name and says the same os and
-architecture (PR 3 round 1 F1: an entry that merely says linux/arm64 is not an arm64 image).
-Prints one os/architecture per line, sorted, and nothing else; an image that has no readable index.json, no platform at all, or a platform entry
-the blobs do not bear out, exits 1 naming it."""
-import hashlib, json, os, re, sys, tarfile
+"""bin/check-image-platforms.py IMAGE: the platforms an OCI image carries (REQ-PLAT-002-AC1: both platform entries
+exist). IMAGE is an OCI layout directory or an OCI archive of one. Prints one os/architecture per line, sorted. A
+platform counts only when its manifest and config blobs are present, hash to their names and say the same os and
+architecture: an entry that merely says linux/arm64 is not an arm64 image. No readable index.json, no platform, or an
+entry the blobs do not bear out exits 1 naming it."""
+import hashlib, json, os, sys, tarfile
 
 
 class Bad(Exception):
@@ -14,7 +12,7 @@ class Bad(Exception):
 
 def blob(opener, digest, what):
     algo, _, hexd = str(digest).partition(":")
-    if algo != "sha256" or not re.fullmatch(r"[0-9a-f]{64}", hexd):
+    if algo != "sha256" or len(hexd) != 64 or not set(hexd) <= set("0123456789abcdef"):
         raise Bad("%s digest %r is not a sha256 digest" % (what, digest))
     try:
         data = opener("blobs/sha256/" + hexd).read()
@@ -38,9 +36,9 @@ def platforms(opener, index, depth=0):
                 config = json.loads(blob(opener, manifest["config"]["digest"], "the %s config" % name))
             except (ValueError, KeyError, TypeError) as e:
                 raise Bad("the %s entry's manifest is not a readable image manifest (%s)" % (name, e))
-            if not isinstance(config, dict) or (config.get("os"), config.get("architecture")) != (p["os"], p["architecture"]):
-                raise Bad("the %s entry's config says %s/%s" % (name, config.get("os") if isinstance(config, dict) else None,
-                                                                 config.get("architecture") if isinstance(config, dict) else None))
+            said = config if isinstance(config, dict) else {}
+            if (said.get("os"), said.get("architecture")) != (p["os"], p["architecture"]):
+                raise Bad("the %s entry's config says %s/%s" % (name, said.get("os"), said.get("architecture")))
             found.add(name)
         elif "index" in str(m.get("mediaType", "")) and depth < 3:
             try:

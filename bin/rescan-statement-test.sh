@@ -6,7 +6,6 @@ cd "$(dirname "$0")/.."
 SCRIPT=bin/rescan-statement.py
 REPO="ghcr.io/fosterstack/cache"
 AMD="sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
-ARM="sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
 D=$(mktemp -d); trap 'rm -rf "$D"' EXIT
 
 pass=0; fail=0
@@ -127,55 +126,6 @@ if [ "$(jq -r '.findings[0].id' "$D/stmt.json")" = "CVE-2024-9999" ] \
 mf=$D/m; : >"$mf"
 child "$mf" 1 linux/amd64 127 "$OSV_CLEAN"
 assert_stmt "osv-scanner operational error (exit 127)" osv-scanner "$mf" error false 0
-
-# platform enumeration
-assert_enum() { # desc index-json want_exit [want-children-count]
-  local desc="$1" idx="$2" we="$3" wc="${4:-}" got n
-  printf '%s' "$idx" > "$D/index.json"
-  set +e
-  python3 "$SCRIPT" enumerate --index "$D/index.json" --repo "$REPO" \
-    --ref "$REPO@$AMD" --out "$D/children.txt" >/dev/null 2>"$D/enum.err"
-  got=$?
-  set -e
-  if [ "$got" != "$we" ]; then
-    bad "$desc (enumerate exit $got, want $we): $(cat "$D/enum.err")"; return; fi
-  if [ -n "$wc" ]; then
-    n=$(grep -c . "$D/children.txt" 2>/dev/null || echo 0)
-    if [ "$n" != "$wc" ]; then
-      bad "$desc (children $n, want $wc)"; return; fi
-  fi
-  ok
-}
-
-IMG_DESC='{"mediaType":"application/vnd.oci.image.manifest.v1+json","platform":{"os":"linux","architecture":"%s"},'
-IMG_DESC+='"digest":"%s"}'
-mkdesc() { printf "$IMG_DESC" "$1" "$2"; }
-
-assert_enum "enum valid multi-arch" \
-  "{\"manifests\":[$(mkdesc amd64 "$AMD"),$(mkdesc arm64 "$ARM")]}" 0 2
-
-assert_enum "enum null-platform child rejected" \
-  "{\"manifests\":[$(mkdesc amd64 \
-  "$AMD"),{\"mediaType\":\"application/vnd.oci.image.manifest.v1+json\",\"platform\":null,\"digest\":\"$ARM\"}]}" 1
-
-assert_enum "enum empty-arch child rejected" \
-  "{\"manifests\":[$(mkdesc amd64 "$AMD"),$(mkdesc '' "$ARM")]}" 1
-
-assert_enum "enum all-unknown rejected" \
-  "{\"manifests\":[$(mkdesc unknown "$AMD"),$(mkdesc unknown "$ARM")]}" 1
-
-assert_enum "enum single-image fallback" \
-  '{"mediaType":"application/vnd.oci.image.manifest.v1+json","config":{"digest":"sha256:cfg"},'\
-'"layers":[{"digest":"sha256:l1"}]}' 0 1
-
-ATT='{"mediaType":"application/vnd.oci.image.manifest.v1+json","platform":{"os":"unknown","architecture":"unknown"},'
-ATT+='"annotations":{"vnd.docker.reference.type":"attestation-manifest","vnd.docker.reference.digest":"x"},'
-ATT+='"digest":"sha256:att"}'
-assert_enum "enum ignores explicit attestation descriptor" \
-  "{\"manifests\":[$(mkdesc amd64 "$AMD"),$ATT]}" 0 1
-
-assert_enum "enum unrecognized shape rejected" '{"foo":"bar"}' 1
-assert_enum "enum invalid JSON rejected" 'not json at all' 1
 
 # VEX filter
 vexdoc() { # file statements-json: an OpenVEX document of our author
@@ -393,13 +343,17 @@ echo "gh $*" >>"$GH_CALLS"
 [ -z "${GH_FAIL:-}" ] || { echo "gh: HTTP 502" >&2; exit 1; }
 [ "$1" = api ] || exit 0
 shift; pag=0; url=
-for a in "$@"; do case $a in --paginate) pag=1;; -*) ;; *) url=$a;; esac; done
+slurp=0
+for a in "$@"; do case $a in --paginate) pag=1;; --slurp) slurp=1;; -*) ;; *) url=$a;; esac; done
+[ $slurp = 0 ] || [ $pag = 1 ] || { echo '`--slurp` requires `--paginate`' >&2; exit 1; }
+jq length "$GH_ISSUES" >/dev/null 2>&1 || { cat "$GH_ISSUES"; exit 0; }
 per=30; case $url in *per_page=100*) per=100;; esac
 total=$(jq length "$GH_ISSUES"); page=0
-while :; do
+pages() { while :; do
   jq -c --argjson s $((page*per)) --argjson n "$per" '.[$s:$s+$n]' "$GH_ISSUES"
   page=$((page+1)); [ $pag = 1 ] || break; [ $((page*per)) -lt "$total" ] || break
-done
+done; }
+if [ $slurp = 1 ]; then pages | jq -cs .; else pages; fi
 GH
 chmod +x "$D/bin/gh"
 GH_CALLS=$D/gh.calls; export GH_CALLS
@@ -437,6 +391,8 @@ if grep -q -- '--paginate' "$D/gh.calls" && grep -q 'per_page=100' "$D/gh.calls"
     "$D/gh.calls" && grep -q 'state=open' "$D/gh.calls"; then ok
 else bad "find-issue must ask gh api --paginate for open issues with the label at 100 per page ($(cat "$D/gh.calls"))"
 fi
+if grep -q -- '--slurp' "$D/gh.calls"; then ok
+else bad "find-issue must ask gh api --paginate --slurp ($(cat "$D/gh.calls"))"; fi
 fi_run "$D/fi-pref.json" "$PLAIN"
 fi_expect "the issue under the given title with the family prefix in front is found on a late page" "$((1000-230))"
 for near in "$PLAIN and more" "$(printf '%s' "$PLAIN" | tr 'A-Z' 'a-z')" "$(printf '%s' "$PREF" | tr 'A-Z' 'a-z')" \
@@ -451,6 +407,9 @@ fi_expect "a pull request carrying either form was taken for the tracking issue"
 fi_issues "$D/fi-two-a.json" "10=$PREF" "40=$PLAIN"
 fi_run "$D/fi-two-a.json" "$PLAIN"
 fi_expect "two tracking issues: the first in the list (prefixed form) must win" "$((1000-10))"
+fi_issues "$D/fi-two-pages.json" "10=$PREF" "230=$PLAIN"
+fi_run "$D/fi-two-pages.json" "$PLAIN"
+fi_expect "two tracking issues on two pages: the first in the list must win" "$((1000-10))"
 fi_issues "$D/fi-two-b.json" "10=$PLAIN" "40=$PREF"
 fi_run "$D/fi-two-b.json" "$PLAIN"
 fi_expect "two tracking issues: the first in the list (plain form) must win" "$((1000-10))"
@@ -560,15 +519,18 @@ expect "osv: a statement for a product that is not ours is ignored (finding kept
 mkdir -p "$D/bin2"
 cat >"$D/bin2/gh" <<'GH'
 #!/bin/bash
+open= close=
+case " $* " in *" --slurp "*) open='[' close=']';; esac
 case "${GH_MODE}" in
-  page-garbage) echo '[{"number":1,"title":"x"}]'; echo 'not json';;
-  object) echo '{"message":"Not Found"}';;
-  nonum) printf '[{"title":"%s"}]\n' "$GH_TITLE";;
-  strnum) printf '[{"number":"5","title":"%s"}]\n' "$GH_TITLE";;
+  page-garbage) echo "$open"'[{"number":1,"title":"x"}]'; echo 'not json';;
+  object) echo "$open"'{"message":"Not Found"}'"$close";;
+  nonum) printf '%s[{"title":"%s"}]%s\n' "$open" "$GH_TITLE" "$close";;
+  strnum) printf '%s[{"number":"5","title":"%s"}]%s\n' "$open" "$GH_TITLE" "$close";;
+  nopage) echo '[]';;
 esac
 GH
 chmod +x "$D/bin2/gh"
-for mode in page-garbage object nonum strnum; do
+for mode in page-garbage object nonum strnum nopage; do
   GH_TITLE="$PLAIN" GH_MODE=$mode PATH="$D/bin2:$PATH" GITHUB_REPOSITORY=fosterstack/cache python3 "$SCRIPT" \
       find-issue --title "$PLAIN" >"$D/found.out" 2>"$D/found.err" && rc=0 || rc=$?
   if [ $rc = 1 ] && [ ! -s "$D/found.out" ]; then ok
@@ -796,11 +758,76 @@ mf=$D/ev3; : >"$mf"
 jq -nc --arg p linux/amd64 --arg r "$REPO@x" --arg f "$D/report-1.json" \
     '{platform:$p, ref:$r, exit:null, report:$f, packages:5}' >>"$mf"
 assert_stmt "grype: a child whose exit code is null is a failure, never clean" grype "$mf" error false 0
-vexdoc "$D/v/null-id.json" \
-    "[$(vex_statement CVE-2024-9999 '[]' not_affected \
-    '[{"@id":null,"identifiers":{"purl":"pkg:oci/cache?repository_url=ghcr.io/fosterstack/cache"}}]')]"
-run_with_vex osv-scanner 1 "$OSV_FIND" "$D/v/null-id.json"
-expect "a null @id is skipped: the identifiers.purl product suppresses" clean false 0 1
+sec_adv() { # package events-json...
+  local name="$1" r=() e; shift
+  for e in "$@"; do r+=("{\"type\":\"SEMVER\",\"events\":$e}"); done
+  local IFS=,
+  printf '{"package":{"ecosystem":"Go","name":"%s"},"ranges":[%s]}' "$name" "${r[*]}"
+}
+NET=golang.org/x/net
+EV_A='[{"introduced":"0"},{"fixed":"0.2.0"}]'
+EV_B='[{"introduced":"0"}]'
+EV_C='[{"introduced":"0"},{"last_affected":"0.1.0"}]'
+sec_case() { # number status advisory-json want-verdict want-has want-count want-suppressed want-check-exit [report]
+  local rep rc=0 line
+  rep=$(jq -c --argjson a "$3" '.results[0].packages[0].vulnerabilities[0].affected=$a' <<<"${9:-$OSV_FIND}")
+  vexdoc "$D/v/sec.json" "[$(vex_statement CVE-2024-9999 '[]' "$2" "[$PROD_REPO]")]"
+  run_with_vex osv-scanner 1 "$rep" "$D/v/sec.json"
+  expect "security fix $1: statement" "$4" "$5" "$6" "$7"
+  printf '%s' "$rep" >"$D/sec-report.json"
+  line=$(python3 bin/check-osv-vex.py --vex "$D/v/sec.json" --report "$D/sec-report.json" --variant production \
+      --platform linux/amd64 2>/dev/null) || rc=$?
+  if [ "$rc" = "$8" ] && [ "$(jq -r '"\(.findings) \(.excepted)"' <<<"$line")" = "1 $7" ]; then ok
+  else bad "security fix $1: check-osv-vex (exit $rc, $line; want exit $8, excepted $7)"; fi
+}
+sec_case 1 affected "[$(sec_adv $NET "$EV_A")]" findings true 1 0 1
+sec_case 2 affected "[$(sec_adv $NET "$EV_B")]" clean false 0 1 0
+sec_case 3 affected "[$(sec_adv $NET "$EV_C")]" clean false 0 1 0
+sec_case 4 affected "[$(sec_adv golang.org/x/text "$EV_A"),$(sec_adv $NET "$EV_B")]" clean false 0 1 0
+sec_case 5 affected "[$(sec_adv $NET "$EV_B" "$EV_A")]" findings true 1 0 1
+sec_case 6 affected "[$(sec_adv $NET "$EV_B"),$(sec_adv $NET "$EV_A")]" findings true 1 0 1
+sec_case 7 not_affected "[$(sec_adv $NET "$EV_A")]" clean false 0 1 0
+sec_case 8 fixed "[$(sec_adv $NET "$EV_A")]" clean false 0 1 0
+EV_D='[{"introduced":"0"},{"fixed":"1.27.3"}]'
+sec_case 9 affected "[$(sec_adv stdlib "$EV_D")]" findings true 1 0 1 "$(osv_noeco go1.27.2)"
+sec_case 10 affected "[$(sec_adv stdlib "$EV_B" "$EV_D")]" findings true 1 0 1 "$(osv_noeco 1.27.2)"
+sec_case 11 affected "[$(sec_adv stdlib "$EV_B")]" clean false 0 1 0 "$(osv_noeco go1.27.2)"
+sec_case 12 affected "[$(sec_adv stdlib "$EV_D")]" findings true 1 0 1 "$(osv_std go1.27.2)"
+sec_case 13 not_affected "[$(sec_adv stdlib "$EV_D")]" clean false 0 1 0 "$(osv_noeco go1.27.2)"
+
+mf=$D/nr1; : >"$mf"; child "$mf" 1 linux/amd64 1 "$OSV_CLEAN"; child "$mf" 2 linux/arm64 1 "$OSV_FIND"
+assert_stmt "osv: findings exit with nothing readable beside an uncovered finding is an error" osv-scanner "$mf" \
+    error true 1
+mf=$D/nr2; : >"$mf"; child "$mf" 1 linux/amd64 1 "$OSV_FIND"; child "$mf" 2 linux/arm64 1 "$OSV_CLEAN"
+assert_stmt "osv: the same, the unreadable child last" osv-scanner "$mf" error true 1
+mf=$D/nr3; : >"$mf"; child "$mf" 1 linux/amd64 2 "$GRYPE_CLEAN"; child "$mf" 2 linux/arm64 2 "$GRYPE_FIND"
+assert_stmt "grype: findings exit with nothing readable beside a finding is an error" grype "$mf" error true 1
+
+S_A=$(vex_statement CVE-2024-9999 '[]' not_affected "[$PROD_REPO]")
+S_B=$(vex_statement CVE-2024-8888 '[]' not_affected "[$PROD_REPO]")
+PROD_DIGEST="{\"@id\":\"pkg:oci/cache@$AMD?repository_url=ghcr.io/fosterstack/cache\"}"
+S_C=$(vex_statement CVE-2024-1111 '[]' not_affected "[$PROD_DIGEST]")
+S_G=$(vex_statement CVE-2024-0002 '[]' not_affected "[$PROD_REPO,$PROD_DIGEST]")
+vexdoc "$D/v/applied.json" "[$S_B,$S_C,$S_A]"
+vexdoc "$D/v/none-applied.json" "[$S_C]"
+vexdoc "$D/v/native.json" "[$S_G]"
+applied() { # desc scanner exit report vex want-statements-json: with --digest and without it
+  local desc="$1" mfa=$D/applied-children digest got
+  : >"$mfa"; child "$mfa" 11 linux/amd64 "$3" "$4"; child "$mfa" 12 linux/arm64 "$3" "$4"
+  for digest in "$AMD" ""; do
+    local extra=(); [ -z "$digest" ] || extra=(--digest "$digest")
+    python3 "$SCRIPT" statement --scanner "$2" --children "$mfa" --expect-children 2 --vex "$5" "${extra[@]}" \
+        --variant production --image-ref "$REPO@$AMD" --raw-out "$D/raw-a.json" --out "$D/stmt-a.json" >/dev/null
+    got=$(jq -cS .vex.applicable_statements "$D/stmt-a.json")
+    if [ "$got" = "$(jq -cS . <<<"$6")" ]; then ok
+    else bad "applicable_statements: $desc (digest '${digest:+given}'; got $got)"; fi
+  done
+}
+applied "the suppressing statements, each once, in document order" osv-scanner 1 "$OSV_TWO" "$D/v/applied.json" \
+    "[$S_B,$S_A]"
+applied "only the one that suppressed" osv-scanner 1 "$OSV_FIND" "$D/v/applied.json" "[$S_A]"
+applied "none suppressed is an empty list" osv-scanner 1 "$OSV_FIND" "$D/v/none-applied.json" "[]"
+applied "a scanner that applies the VEX itself has an empty list" grype 2 "$GRYPE_FIND" "$D/v/native.json" "[]"
 
 # _vex_match
 vm_rc=0

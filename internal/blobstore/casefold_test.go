@@ -6,30 +6,78 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 )
 
-// REQ-PROTO-003-AC4 (with REQ-STORE-005): on a case-insensitive filesystem
-// a shard directory keeps the case of the first key that created it, so a
-// blob can lie at a path that differs in case from its key's path while
-// Get still opens it. Walk visits a file as a blob exactly when its key's
-// path opens that very file.
+func lowerCaseLstat(r *os.Root, name string) (fs.FileInfo, error) {
+	return r.Lstat(strings.ToLower(name))
+}
 
-// caseInsensitive reports whether dir is on a case-insensitive filesystem.
-func caseInsensitive(t *testing.T, dir string) bool {
-	t.Helper()
-	probe := filepath.Join(dir, "casefold-probe")
-	if err := os.Mkdir(probe, 0o750); err != nil {
+func TestNewRefusesAFilesystemThatDoesNotDistinguishCase(t *testing.T) {
+	setSeam(t, &probeLstat, lowerCaseLstat)
+	s, err := New(t.TempDir())
+	if err == nil {
+		_ = s.Close()
+		t.Fatal("New: want error, got nil")
+	}
+	if s != nil {
+		t.Errorf("New returned a store together with the error %v", err)
+	}
+	if !strings.Contains(err.Error(), "does not distinguish upper and lower case") {
+		t.Errorf("New error = %v, want it to say the filesystem does not distinguish upper and lower case", err)
+	}
+}
+
+func TestNewAcceptsAFilesystemThatDistinguishesCase(t *testing.T) {
+	dir := t.TempDir()
+	for range 2 {
+		s, err := New(dir)
+		if err != nil {
+			t.Fatalf("New: %v", err)
+		}
+		if err := s.Close(); err != nil {
+			t.Fatalf("Close: %v", err)
+		}
+	}
+}
+
+func TestNewAcceptsAnUnrelatedUpperCaseEntry(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, "+TMP"), 0o750); err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = os.Remove(probe) }()
-	_, err := os.Stat(filepath.Join(dir, "CASEFOLD-PROBE"))
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+	s, err := New(dir)
+	if err != nil {
+		t.Fatalf("New beside a separate +TMP entry: %v", err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+}
+
+func TestNewReturnsALookupFailure(t *testing.T) {
+	failure := errors.New("lookup failed")
+	setSeam(t, &probeLstat, func(*os.Root, string) (fs.FileInfo, error) { return nil, failure })
+	s, err := New(t.TempDir())
+	if err == nil {
+		_ = s.Close()
+	}
+	if !errors.Is(err, failure) {
+		t.Fatalf("New: err = %v, want %v", err, failure)
+	}
+}
+
+func TestNewFailsWhenTheTempDirCannotBeCreated(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, storeTempDir), []byte("x"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	return err == nil
+	s, err := New(dir)
+	if err == nil {
+		_ = s.Close()
+		t.Fatal("New with a file at the temporary directory: want error, got nil")
+	}
 }
 
 func walkKeys(t *testing.T, s *Store) map[string]int64 {
@@ -44,44 +92,17 @@ func walkKeys(t *testing.T, s *Store) map[string]int64 {
 	return seen
 }
 
-// REQ-PROTO-003-AC4: on a real case-insensitive filesystem (APFS, NTFS
-// defaults), keys whose shard directory was created by a key of other case
-// are all visited by Walk. Skipped on case-sensitive filesystems; the
-// symlink test below covers the same logic there.
-func TestWalkVisitsKeysInCaseFoldedShardDirs(t *testing.T) {
-	s := newTestStore(t)
-	if !caseInsensitive(t, s.Root()) {
-		t.Skip("case-sensitive filesystem: no shard directory can be shared by keys of different case")
-	}
-	keys := map[string]int64{}
-	for _, k := range []string{"aB", "Abc", "x/Pq", "x/pQrs"} {
-		n, err := s.Put(k, strings.NewReader("body:"+k))
-		if err != nil {
-			t.Fatalf("Put %q: %v", k, err)
-		}
-		keys[k] = n
-	}
-	if got := walkKeys(t, s); !maps.Equal(got, keys) {
-		t.Fatalf("Walk keys = %v, want %v", got, keys)
-	}
-}
-
-// REQ-PROTO-003-AC4: the same situation on any filesystem: the key's path
-// "Ab/Abc" opens the file stored at "aB/Abc" (here through a symlink, as a
-// case-insensitive filesystem does through case folding). Walk visits it
-// once, under its key.
+// REQ-PROTO-003-AC4: the key's path "Ab/Abc" opens the file stored at
+// "disk+1/Abc" through a symlink. Walk visits it once, under its key.
 func TestWalkVisitsAFileItsKeysPathOpens(t *testing.T) {
 	s := newTestStore(t)
-	if caseInsensitive(t, s.Root()) {
-		t.Skip("case-insensitive filesystem: aB and Ab cannot both exist; the real test above covers it")
-	}
-	if err := os.MkdirAll(filepath.Join(s.Root(), "aB"), 0o750); err != nil {
+	if err := os.MkdirAll(filepath.Join(s.root.Name(), "disk+1"), 0o750); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(s.Root(), "aB", "Abc"), []byte("payload"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(s.root.Name(), "disk+1", "Abc"), []byte("payload"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink("aB", filepath.Join(s.Root(), "Ab")); err != nil {
+	if err := os.Symlink("disk+1", filepath.Join(s.root.Name(), "Ab")); err != nil {
 		t.Fatal(err)
 	}
 	if got := readAll(t, s, "Abc"); got != "payload" {
@@ -99,14 +120,14 @@ func TestWalkSkipsACopyAwayFromItsKeysPath(t *testing.T) {
 	if _, err := s.Put("abc", strings.NewReader("payload")); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.MkdirAll(filepath.Join(s.Root(), "zz"), 0o750); err != nil {
+	if err := os.MkdirAll(filepath.Join(s.root.Name(), "zz"), 0o750); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(s.Root(), "zz", "abc"), []byte("other bytes"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(s.root.Name(), "zz", "abc"), []byte("other bytes"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	got := walkKeys(t, s)
-	if !slices.Equal(slices.Collect(maps.Keys(got)), []string{"abc"}) || got["abc"] != 7 {
+	if !maps.Equal(got, map[string]int64{"abc": 7}) {
 		t.Fatalf("Walk keys = %v, want map[abc:7]", got)
 	}
 }

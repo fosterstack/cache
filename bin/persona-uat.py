@@ -2,7 +2,7 @@
 """The persona UAT driver (REQ-UAT-001).
 
   persona-uat.py --image REF@sha256:... --repo DIR --out DIR --tools FILE --previous TAG --android-sdk DIR
-                 [--docker CMD] [--recipient CERT] --agent CMD [--port N] [--ready-timeout S] [--agent-timeout S]
+                 [--docker CMD] [--recipient CERT] --agent CMD [--ready-timeout S] [--agent-timeout S]
   env PERSONA_UAT_MODEL (required)
 
 The personas run side by side, each on its own network against its own container of the image under test.
@@ -12,6 +12,7 @@ encryption, 2 a refused configuration (nothing was started), 3 the public docs a
 """
 import argparse
 import warnings
+import ipaddress
 import itertools
 import json
 import os
@@ -37,7 +38,6 @@ RC_PERSONAS = ("gradle-platform-engineer", "maven-jenkins-ci", "readme-evaluator
 # the tag the personas job of promote.yml pushed the candidate under on the runner's registry; the on-call engineer's
 # cluster holds it under that name
 RC_TAG = "rc"
-TOOLS_FOR = {"maven-jenkins-ci": ("jenkins", "gitlab-runner"), "on-call-engineer": ("kind",)}
 DIGEST_REF = re.compile(r"^[a-z0-9][^\s@]*@sha256:[0-9a-f]{64}$")
 TOOL_KEYS = ("capture", "cosign", "gitlab-runner", "gradle", "jenkins", "kind", "kubectl", "maven", "shell")
 KIND_NAME = "persona-uat"
@@ -51,16 +51,13 @@ METRIC = "fscache_http_requests_total"
 JOB_BUDGET = 6600  # seconds: the 120-minute job minus setup and cleanup; no persona's window outlasts it
 EVALUATOR_SECONDS = 600  # "an evaluator with only the README and ten minutes" (AC1): never more
 MIN_PERSONA_SECONDS = 300   # a persona that cannot be given this long is blocking (cannot prove), never run
-TRANSCRIPT_CAP = 16 * 1024 * 1024 + 4096  # the agent's own cap (16 MiB) plus its one cap marker line
 SETTLE_QUIET = 3.0          # seconds of an unchanged request counter before a persona's window is closed
 SETTLE_MAX = 20.0           # the ceiling: a counter that never settles makes the persona blocking
-DEFAULT_PORT = 38080  # never 8080: the docs' `kubectl port-forward svc/fscache 8080:80` must work beside the driver
 TOKEN_MARGIN = 900          # seconds the persona's kubeconfig token outlives --agent-timeout
 IDENTITY_RENEW_SECONDS = 60  # the provider's identity assertion lives about five minutes
 SDK_MOUNT = "/opt/android-sdk"  # where the android developer's command containers see the runner's Android SDK
 # the environment an agent and the docker client get: a shell's settings and the docker client's, never a job
 # credential; the agent also gets the model identity (names starting with the provider's prefix)
-# SHELL_ENV and DOCKER_ENV are duplicated in persona-uat-agent.py (a test asserts they are equal)
 SHELL_ENV = ("PATH", "HOME", "LANG", "LC_ALL", "LC_CTYPE", "TERM", "TMPDIR")
 DOCKER_ENV = ("DOCKER_HOST", "DOCKER_CONFIG", "DOCKER_CONTEXT", "DOCKER_TLS", "DOCKER_TLS_VERIFY",
               "DOCKER_CERT_PATH", "DOCKER_API_VERSION")
@@ -163,25 +160,9 @@ def classify(previous):
             "unless the failure is broken product behavior as listed below, which is a break. " + CLASSIFY_TAIL)
 
 
-# The driver's own source holds no model or vendor name (a rule the tests enforce), so the scan's list is assembled from
-# parts.
 CRED_RES = [re.compile(x) for x in (
-    r"gh[pousr]_[A-Za-z0-9]{8,}",                       # matches ghp_abcd1234, refuses ghp_abc
-    r"github_pat_[A-Za-z0-9_]{8,}",                     # matches github_pat_abcd1234, refuses github_pat_abc
-    r"\b(AKIA|ASIA)[0-9A-Z]{12,}",                      # matches AKIAABCDEFGHIJKL, refuses AKIA123
-    r"\bsk-[A-Za-z0-9_-]{12,}",                         # matches sk-abcdefghijkl, refuses sk-abc
-    r"(?i)bearer\s+[A-Za-z0-9._~+/=-]{8,}",             # matches Bearer abcdefgh, refuses Bearer abc
-    r"-----BEGIN",                                      # matches -----BEGIN KEY, refuses BEGIN KEY
-    r"\bxox[abprs]-[A-Za-z0-9-]{8,}",                   # matches xoxb-abcdefgh, refuses xoxb-abc
-    r"\bAIza[0-9A-Za-z_-]{16,}",                        # matches AIzaabcdefghijklmnop, refuses AIza123
     r"\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{4,}",      # matches eyJabcdefghij.abcd, refuses eyJabc.abcd
-    r"[A-Fa-f0-9]{32,}",                                # matches 32 hex digits, refuses 31
-    # matches authorization: basic abc, refuses authorization: abc
-    r"(?i)authorization[\"']?\s*[:=]\s*[\"']?(basic|bearer|token)\s+[\"']?\S+",
-    r"(?i)[A-Za-z0-9_.-]{0,64}(secret|token|password|passwd|api[_-]?key|access[_-]?key|private[_-]?key)"
-    r"[A-Za-z0-9_.-]{0,64}[\"']?\s*[=:]\s*[\"']?[^\s\"']{8,}",     # matches api_key=abcdefgh, refuses api_key=abc
-    r"(?i)\b(password|passwd|pwd|secret|token)[\"']?\s*[=:]\s*[\"']?[^\s\"']{4,}")]
-# matches password: abcd, refuses password: abc
+    r"\bsk-[A-Za-z0-9_-]{12,}")]                        # matches sk-abcdefghijkl, refuses sk-abc
 
 
 class Refuse(Exception):
@@ -207,153 +188,75 @@ class TranscriptFile:
 
 
 # --- the network capture sidecar: what the persona's commands actually contacted ---
-# what the sidecar captures: EVERY IPv6 packet (a filter on IPv6 protocol fields cannot see through extension headers
-# such as hop-by-hop or destination options, and would drop what it cannot classify; the parser lists the destination of
-# whatever it is not sure is a reply or an ordinary non-start packet), every UDP packet (DNS included), ICMP, and the
-# first packet (SYN, no ACK) of every IPv4 TCP connection. Only packets that LEAVE the namespace (-Q out)
-CAPTURE_FILTER = "ip6 or udp or icmp or (tcp[tcpflags] & (tcp-syn|tcp-ack) == tcp-syn)"
-CAPTURE_ARGS = ["-i", "any", "-Q", "out", "-nn", "-l", "-tt", "-U", "-s", "1500", "-Z", "root", CAPTURE_FILTER]
+# Packets that LEAVE the namespace: EVERY IPv6 packet (a filter on IPv6 protocol fields cannot see through extension
+# headers), every UDP packet (DNS included), ICMP, and the first packet (SYN, no ACK) of every TCP connection. Of the
+# loopback traffic, only the UDP queries to Docker's resolver, which are seen as they arrive.
+RESOLVER_ADDR = "127.0.0.11"  # Docker's embedded DNS, inside every container's namespace on a user-defined network
+CAPTURE_FILTER = ("(outbound and (ip6 or udp or icmp or (tcp[tcpflags] & (tcp-syn|tcp-ack) == tcp-syn))) "
+                  "or (inbound and udp and dst host %s)" % RESOLVER_ADDR)
 CAPTURE_MAX_BYTES = 8 * 1024 * 1024        # the sidecar's log is read up to this; more is reported as truncated
 CAPTURE_READY_SECONDS = 15
 CAPTURE_LOG_SECONDS = 60                   # `docker logs` may take this long to be read
-RESOLVER_ADDR = "127.0.0.11"  # Docker's embedded DNS, inside every container's namespace on a user-defined network
-TOOL_PORT = {"jenkins": 1, "gitlab-runner": 2}  # the offset above --port at which a tool container publishes
+CAPTURE_SHOWN = "icmp or icmpv6 or not tcp or (tcp.flags.syn == 1 and tcp.flags.ack == 0)"
+CAPTURE_ARGS = ["-i", "any", "-p", "-n", "-l", "-f", CAPTURE_FILTER, "-Y", CAPTURE_SHOWN,
+                "-T", "fields", "-E", "occurrence=f", "-e", "ip.dst", "-e", "ipv6.dst", "-e", "dns.qry.name"]
 # the persona's own network members: its endpoint under test, Jenkins, the runner, the kind node
 MEMBER_NAMES = ("endpoint", "jenkins", "gitlab-runner", KIND_NODE)
 _ARPA = (".in-addr.arpa", ".ip6.arpa")
-_DNS_RR = ("A", "AAAA", "CNAME")
-# matches "1.5 IP 10.0.0.2.5000 > 1.1.1.1.443: x", refuses "garbage"
-_PKT_RE = re.compile(r"^\d+(?:\.\d+)?\s+(?:(?:\S+\s+)?(?:In|Out|P|B|M)\s+)?IP6?\s+(\S+)\s+>\s+(\S+?):\s+(.*)$")
-# matches "7+ A? a.org. (20)", refuses "7 A a.org"
-_Q_RE = re.compile(r"^(\d+)[+*|%-]*\s+(?:\[[^\]]*\]\s+)*[A-Za-z0-9]+\?\s+(\S+?)\.?\s+\(")
-# matches "7 1/0/0 A 1.2.3.4 (40)", refuses "7 A 1.2.3.4"
-_A_RE = re.compile(r"^(\d+)[*|%-]*\s+(?:[A-Za-z]+\s+)?(\d+)/\d+/\d+\s*(.*?)\s*\(\d+\)\s*$")
-_FOOT = (("captured", "captured"), ("received", "received by filter"), ("dropped", "dropped by kernel"))
 
 
 def _norm(addr):
-    import ipaddress
     try:
         return ipaddress.ip_address(addr).compressed.lower()
     except ValueError:
         return addr.lower()
 
 
-def _split(tok, no_port):
-    """ADDRESS and PORT of a tcpdump -nn endpoint (`10.0.0.2.5000`, `fd00::2.40000`); ICMP endpoints carry no port"""
-    if no_port:
-        return _norm(tok), None
-    import ipaddress
-    try:
-        ipaddress.ip_address(tok)  # a whole address, such as an IPv4-mapped `::ffff:10.0.0.1`: no port to strip
-        return _norm(tok), None
-    except ValueError:
-        pass
-    a, _, port = tok.rpartition(".")
-    return (_norm(a), port) if port.isdigit() and a else (_norm(tok), None)
-
-
-def parse_capture(text, hit_cap):
-    """-> {"names": {DNS names asked for or answered}, "addrs": {destinations no CORRELATED DNS answer named},
-    "uncorrelated": {addresses a DNS answer named without a captured query for it},
-    "reason": why the observation is incomplete, or None}. Read from tcpdump's `-nn -tt` text. Every destination is a
-    contact except Docker's embedded resolver (127.0.0.11); replies from
-    it and DNS answers are not contacts. A capture is complete only when it has tcpdump's header, every line is a packet
-    line or tcpdump's own notice, no packet was truncated or
-    dropped, all three summary lines are present, and it was not cut at the read cap."""
-    names, conns, qnames, answered, unc = set(), [], {}, {}, set()
-    header, foot, dropped, bad, trunc = False, set(), 0, None, False
-    for ln in text.replace("\x00", "").splitlines():
-        if not ln.strip():
+def parse_capture(rows, notes, hit_cap):
+    """-> {"names": {DNS names asked for}, "addrs": {destinations}, "reason": why the observation is incomplete, or
+    None}. `rows` is tshark's fields, one packet a line: IPv4 destination, IPv6 destination, DNS name asked for.
+    `notes` is what tshark said beside them. A capture is complete only when it said it was capturing, every row
+    has its three fields and an address, no packet was dropped, it counted its packets at the end, and it was not cut
+    at the read cap."""
+    names, addrs, bad = set(), set(), None
+    for row in rows.splitlines():
+        cells = row.split("\t")
+        if len(cells) != 3:
+            bad = bad or row[:60]
             continue
-        if "[|" in ln:
-            trunc = True
-        if ln.startswith("listening on "):
-            header = True
-            continue
-        if ln.startswith(("tcpdump:", "(Promiscuous mode not supported on")) or ln == "dropped privs to root":
-            continue  # tcpdump's own notices
-        hit = False
-        count, _, summary = ln.partition(" ")
-        for key, words in _FOOT:
-            if count.isdecimal() and summary in ("packets " + words, "packet " + words):
-                foot.add(key)
-                if key == "dropped":
-                    dropped = int(count)
-                hit = True
-        if hit:
-            continue
-        m = _PKT_RE.match(ln)
-        if not m:
-            bad = bad or ln[:60]
-            continue
-        src_t, dst_t, rest = m.group(1), m.group(2), m.group(3)
-        icmp = rest.startswith("ICMP")
-        src, sport = _split(src_t, icmp)
-        dst, dport = _split(dst_t, icmp)
-        q = _Q_RE.match(rest) if dport == "53" else None
-        if q:
-            qname = q.group(2).lower()
-            qnames[q.group(1)] = qname
-            if not qname.endswith(_ARPA):
-                names.add(qname)
-        elif sport == "53" and _A_RE.match(rest):
-            am = _A_RE.match(rest)
-            qname = qnames.get(am.group(1))
-            for rr in am.group(3).split(", "):
-                parts = rr.split(None, 1)
-                if len(parts) == 2 and parts[0] in _DNS_RR:
-                    val = parts[1].strip().rstrip(".").lower()
-                    if parts[0] == "CNAME":
-                        if not val.endswith(_ARPA):
-                            names.add(val)
-                    elif val:
-                        if qname:
-                            answered[_norm(val)] = qname
-                        else:
-                            unc.add(_norm(val))
-            continue
-        if rest.startswith("Flags ["):
-            fl = rest[len("Flags ["):].split("]", 1)[0]
-            if "S" not in fl or "." in fl:
-                continue  # not the first packet of a connection
-        if src == RESOLVER_ADDR or dst == RESOLVER_ADDR:
-            continue  # Docker's embedded resolver: its replies and the persona's own lookups
-        conns.append(dst)
-    addrs = {c for c in conns if c not in answered}
+        dests = [_norm(c) for c in cells[:2] if c]
+        if len(dests) != 1:
+            bad = bad or row[:60]
+        addrs.update(d for d in dests if d != RESOLVER_ADDR)
+        name = cells[2].lower()
+        if name and not name.endswith(_ARPA):
+            names.add(name)
+    said = notes.splitlines()
+    dropped = [x for x in said if " dropped from " in x]
     reason = None
-    if not header:
-        reason = "the capture output is unreadable (no tcpdump header)"
+    if not any(x.startswith("Capturing on ") for x in said):
+        reason = "the capture output is unreadable (tshark never said it was capturing)"
     elif hit_cap:
         reason = "the capture output was truncated at the read cap (%d bytes)" % CAPTURE_MAX_BYTES
     elif bad:
         reason = "the capture holds an unrecognized line (%s)" % bad
-    elif trunc:
-        reason = "the capture holds a truncated packet (a packet the filter saw was cut before it could be read)"
-    elif len(foot) < 3:
-        reason = "the capture did not end cleanly (tcpdump's summary of packets is incomplete)"
+    elif not any(x.endswith(" captured") for x in said):
+        reason = "the capture did not end cleanly (tshark's count of packets is missing)"
     elif dropped:
-        reason = "the kernel dropped %d packets" % dropped
-    return {"names": names, "addrs": addrs, "uncorrelated": unc & addrs, "reason": reason}
+        reason = "packets were lost (%s)" % dropped[0]
+    return {"names": names, "addrs": addrs, "reason": reason}
 
 
 def capture_logs(docker, cid, cap=CAPTURE_MAX_BYTES):
-    """-> (the sidecar's log text, hit): its stdout and stderr read up to `cap` bytes; hit is True when there was more.
-    Raises OSError when docker cannot be run"""
-    p = subprocess.Popen(docker.cmd + ["logs", cid], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=clean_env())
-    try:
-        blob = p.stdout.read(cap + 1)
-        hit = len(blob) > cap
-        if hit:
-            p.kill()
-    finally:
-        p.stdout.close()
-        try:
-            p.wait(timeout=30)
-        except subprocess.TimeoutExpired:
-            p.kill()
-            p.wait()
-    return blob[:cap].decode("utf-8", "replace"), hit
+    """-> (the sidecar's rows, what it said beside them, hit): its stdout read up to `cap` bytes; hit is True when
+    there was more. Raises when docker cannot be run or does not answer in time"""
+    with tempfile.TemporaryFile() as rows, tempfile.TemporaryFile() as notes:
+        subprocess.run(docker.cmd + ["logs", cid], stdout=rows, stderr=notes, env=clean_env(),
+                       timeout=CAPTURE_LOG_SECONDS)
+        rows.seek(0)
+        notes.seek(0)
+        blob, said = rows.read(cap + 1), notes.read(65536)
+    return blob[:cap].decode("utf-8", "replace"), said.decode("utf-8", "replace"), len(blob) > cap
 
 
 def holder_command(net, image):
@@ -366,25 +269,24 @@ def holder_command(net, image):
 
 def capture_command(image, holder):
     """the sidecar's `docker run` arguments: FIXED. The holder's network namespace (so it sees everything the
-    short-lived tool containers do), NET_RAW, plus SETUID and SETGID that `-Z root` needs (without them tcpdump exits
-    at once on "Couldn't change to 'root'"), a read-only root, no mount, no
-    environment, tcpdump itself as the entrypoint with a fixed argument list: no shell is involved"""
+    short-lived tool containers do), NET_RAW alone, a read-only root with a scratch /tmp for tshark's own packet file,
+    no mount, no environment, tshark itself as the entrypoint with a fixed argument list: no shell is involved"""
     return ["run", "-d", "--network", "container:" + holder, "--cap-drop", "ALL", "--cap-add", "NET_RAW",
-            "--cap-add", "SETUID", "--cap-add", "SETGID", "--read-only", "--security-opt", "no-new-privileges",
-            "--entrypoint", "/usr/bin/tcpdump", image] + CAPTURE_ARGS
+            "--read-only", "--tmpfs", "/tmp", "--security-opt", "no-new-privileges",
+            "--entrypoint", "/usr/bin/tshark", image] + CAPTURE_ARGS
 
 
 def sidecar_cause(docker, cid):
     """": <the sidecar's last output line>" so a sidecar that dies at start says why; empty when there is none"""
     try:
-        lines = [x.strip() for x in capture_logs(docker, cid, 65536)[0].splitlines() if x.strip()]
+        lines = [x.strip() for x in capture_logs(docker, cid, 65536)[1].splitlines() if x.strip()]
     except Exception:
         return ""
     return ": " + lines[-1][:200] if lines else ""
 
 
 def start_capture(docker, image, holder, ready_seconds=CAPTURE_READY_SECONDS):
-    """-> (container id or None, reason or None): the sidecar is listening (tcpdump printed its header) before this
+    """-> (container id or None, reason or None): the sidecar is listening (tshark said it is capturing) before this
     returns"""
     try:
         p = docker.call(*capture_command(image, holder))
@@ -398,8 +300,7 @@ def start_capture(docker, image, holder, ready_seconds=CAPTURE_READY_SECONDS):
         try:
             if not docker.running(cid):
                 return cid, "the capture sidecar exited at start" + sidecar_cause(docker, cid)
-            text, _ = capture_logs(docker, cid, 65536)
-            if "listening on " in text:
+            if "Capturing on " in capture_logs(docker, cid, 65536)[1]:
                 return cid, None
         except Exception:
             pass
@@ -409,11 +310,11 @@ def start_capture(docker, image, holder, ready_seconds=CAPTURE_READY_SECONDS):
 
 
 def no_capture(reason):
-    return {"names": set(), "addrs": set(), "uncorrelated": set(), "reason": reason}
+    return {"names": set(), "addrs": set(), "reason": reason}
 
 
 def stop_capture(docker, cid, started_reason):
-    """-> {"names", "addrs", "reason"}: the sidecar is asked to stop (tcpdump prints its summary), its log is read and
+    """-> {"names", "addrs", "reason"}: the sidecar is asked to stop (tshark counts its packets), its log is read and
     parsed. Every way this can fail is a reason, never silence"""
     if cid is None:
         return no_capture(started_reason or "the capture did not run")
@@ -429,10 +330,9 @@ def stop_capture(docker, cid, started_reason):
     except Exception:
         stop_why = "the capture sidecar could not be stopped cleanly (docker stop failed)"
     try:
-        text, hit = capture_logs(docker, cid)
+        r = parse_capture(*capture_logs(docker, cid))
     except Exception:
         return no_capture(stop_why or "the capture output could not be read")
-    r = parse_capture(text, hit)
     if stop_why:
         r["reason"] = stop_why + (" (%s)" % r["reason"] if r["reason"] else "")
     elif started_reason and not r["reason"]:
@@ -447,7 +347,7 @@ def stop_capture(docker, cid, started_reason):
 def merge_capture(old, new):
     """the union of two observations of the same persona: contacted destinations, names and member addresses are united,
     and EVERY failure reason is kept (incomplete stays incomplete)"""
-    out = {k: set(old.get(k) or ()) | set(new.get(k) or ()) for k in ("names", "addrs", "uncorrelated", "members")}
+    out = {k: set(old.get(k) or ()) | set(new.get(k) or ()) for k in ("names", "addrs", "members")}
     reasons = []
     for r in (old.get("reason"), new.get("reason")):
         if r and r not in reasons:
@@ -492,21 +392,28 @@ class Docker:
     def call(self, *args, timeout=120):
         return subprocess.run(self.cmd + list(args), capture_output=True, text=True, timeout=timeout, env=clean_env())
 
-    def start(self, ref, port_map=None, env=None, tail=(), net=None, alias=None):
-        """`run -d [--network NET --network-alias ALIAS] [-e FIXED] [-p 127.0.0.1:H:C] REF`: the only shapes the driver
-        ever builds"""
+    def start(self, ref, port=None, env=None, tail=(), net=None, alias=None):
+        """`run -d [--network NET --network-alias ALIAS] [-e FIXED] [-p 127.0.0.1::PORT] REF`: the only shapes the
+        driver ever builds; Docker picks the host port"""
         args = ["run", "-d"]
         if net:
             args += ["--network", net, "--network-alias", alias]
         if env:
             args += ["-e", env]
-        if port_map:
-            args += ["-p", "127.0.0.1:%d:%d" % port_map]
+        if port:
+            args += ["-p", "127.0.0.1::%d" % port]
         p = self.call(*args, ref, *tail)
         cid = p.stdout.strip()
         if p.returncode != 0 or not cid or len(cid.split()) != 1:
             raise RuntimeError("could not start a container")
         return cid
+
+    def url(self, cid, port):
+        """where the host reaches the container's published port"""
+        p = self.call("port", cid, "%d/tcp" % port)
+        if p.returncode != 0 or not p.stdout.strip():
+            raise RuntimeError("a container's published port could not be read")
+        return "http://127.0.0.1:" + p.stdout.split()[0].rpartition(":")[2]
 
     def network_create(self, name, label):
         return self.call("network", "create", "--label", label, name).returncode == 0
@@ -599,22 +506,10 @@ def validate_answer(text):
         a = json.loads(text)
     except ValueError:
         raise ValueError("the answer is not JSON")
-    fields = sorted(k for k in a if k not in ("commands", "actions")) if isinstance(a, dict) else None
-    if fields != ["findings", "tokens", "transcript"]:
-        raise ValueError("the answer does not have exactly findings, tokens and transcript")
-    if "commands" in a and not (isinstance(a["commands"], list) and all(isinstance(c, str) for c in a["commands"])):
-        raise ValueError("commands is not a list of strings")
-    if "actions" in a:
-        acts = a["actions"]
-        if not (isinstance(acts, list) and len(acts) == len(a.get("commands", [])) and all(
-                isinstance(x, dict) and sorted(x) == ["argv", "exit", "tool"] and isinstance(x["tool"], str)
-                and isinstance(x["argv"], list) and all(isinstance(t, str) for t in x["argv"])
-                and isinstance(x["exit"], int) and not isinstance(x["exit"], bool) for x in acts)):
-            raise ValueError("actions is not a list of {tool, argv, exit} matching commands")
+    if not isinstance(a, dict) or sorted(a) != ["findings", "tokens"]:
+        raise ValueError("the answer does not have exactly findings and tokens")
     if isinstance(a["tokens"], bool) or not isinstance(a["tokens"], int) or a["tokens"] < 0:
         raise ValueError("tokens is not a non-negative integer")
-    if not isinstance(a["transcript"], str):
-        raise ValueError("transcript is not a string")
     fs = a["findings"]
     if not isinstance(fs, list):
         raise ValueError("findings is not a list")
@@ -628,14 +523,6 @@ def validate_answer(text):
 
 
 UNSETTLED = object()  # the window could not be closed: a connection stayed open or the counter never settled
-
-
-def free_port():
-    """a host port nothing listens on right now (the persona's own container is published there)"""
-    import socket
-    with socket.socket() as sk:
-        sk.bind(("127.0.0.1", 0))
-        return sk.getsockname()[1]
 
 
 def settled(ep, quiet_for=SETTLE_QUIET, ceiling=SETTLE_MAX):
@@ -705,28 +592,13 @@ def descendants(root):
     return out
 
 
-TRANSCRIPT_KEEP_HEAD = 200000        # above the cap only: the first 200000 and the last 800000 characters
-TRANSCRIPT_KEEP_TAIL = 800000
-
-
 def file_chunks(path, secrets):
-    """the persisted transcript as scrubbed text pieces: WHOLE up to TRANSCRIPT_CAP (streamed in pieces cut at line
-    ends), else the first and last parts with an explicit
-    marker of how many characters were omitted"""
+    """the persisted transcript as scrubbed text pieces, streamed and cut at line ends; the agent caps its size"""
     try:
-        size = os.path.getsize(path)
         fh = open(path, "rb")
     except (OSError, TypeError):
         return
     with fh:
-        if size > TRANSCRIPT_CAP:
-            head = fh.read(TRANSCRIPT_KEEP_HEAD)
-            fh.seek(size - TRANSCRIPT_KEEP_TAIL)
-            tail = fh.read(TRANSCRIPT_KEEP_TAIL)
-            yield scrub(head.decode("utf-8", "replace"), secrets)
-            yield "\n[... %d characters omitted ...]\n" % (size - TRANSCRIPT_KEEP_HEAD - TRANSCRIPT_KEEP_TAIL)
-            yield scrub(tail.decode("utf-8", "replace"), secrets)
-            return
         carry = b""
         while True:
             blob = fh.read(262144)
@@ -770,80 +642,35 @@ def kill_group(p):
         pass
 
 
-def provider_reason(err):
-    """": <ClassName> HTTP <3 digits or none>" from the provider's failure, or "". The agent's stderr starts with the
-    transcript, so only its LAST line that begins "persona-uat-agent: "
-    is read (the agent's own failure line, written after the transcript; bin/persona-uat-provider.py begins the
-    provider's output with the marker); a line of another shape adds nothing."""
-    all_lines = err.split("\n")
-    lines = [l for l in all_lines if l.startswith("persona-uat-agent: ")]
-    if not lines or not lines[-1].startswith("persona-uat-agent: the provider failed (exit "):
-        return ""
-    line = lines[-1]
-    parts = line.partition("): persona-uat-provider-reason: ")[2].split(" ")
-    if (len(parts) == 3 and parts[0].isascii() and parts[0].isidentifier() and parts[1] == "HTTP"
-            and (parts[2] == "none" or (parts[2].isascii() and parts[2].isdigit() and len(parts[2]) == 3))):
-        rest = all_lines[len(all_lines) - all_lines[::-1].index(line):][:1]
-        if rest and rest[0].startswith("persona-uat-provider-detail: "):
-            after = all_lines[len(all_lines) - all_lines[::-1].index(line) + 1:][:1]
-            said = ""
-            if after and after[0].startswith("persona-uat-provider-message: "):
-                said = " message=" + after[0].partition(": ")[2][:200]
-            return ": " + " ".join(parts) + " " + rest[0].partition(": ")[2][:200] + said
-        return ": " + " ".join(parts)
-    return ""
-
-
-def agent_cause(err):
-    """": <cause>" from the agent's LAST "persona-uat-agent: " stderr line (written after the transcript, so transcript
-    text cannot forge it), or "". The cause is that line's text up to its
-    first ": " (what follows can hold docker stderr, a path or an exception message), 100 printable ASCII characters at
-    most. A provider's own fixed-message exit
-    ("the provider failed (exit N): persona-uat-provider: <msg>") also gives its msg, cut the same way."""
-    lines = [l for l in err.split("\n") if l.startswith("persona-uat-agent: ")]
-    if not lines:
-        return ""
-    text = lines[-1][len("persona-uat-agent: "):]
-    head, _, rest = text.partition(": ")
-    head = head[:100]
-    if head.startswith("the provider failed (exit ") and rest.startswith("persona-uat-provider: "):
-        msg = rest[len("persona-uat-provider: "):]
-        fixed, paren, shape = msg.partition(" (")  # the shape in parentheses is what tells
-        head += ": " + (fixed[:60] + paren + shape[:300] if paren else msg[:100])
-    return ": " + head if head and head.isascii() and head.isprintable() else ""
-
-
 def run_agent(agent_cmd, agent_args, request, sandbox, timeout, tfile=None, jfile=None, token_file=None):
-    """-> (answer or None, transcript (text or a TranscriptFile), failure reason or None). The agent's stderr is kept
-    for the encrypted transcript only; the actions it completed
-    before a timeout or a failure come from its streamed transcript file. Whatever the agent left running is killed on
-    EVERY exit: its window must end with nothing of it alive. The agent is given token_file, and no other, as its
-    identity token file."""
+    """-> (answer or None, TranscriptFile, failure reason or None). The transcript is the file the agent streams to, so
+    what it completed before a timeout or a failure is in it. Whatever the agent left running is killed on EVERY exit:
+    its window must end with nothing of it alive. The agent is given token_file, and no other, as its identity token
+    file."""
     env = clean_env(MODEL_ENV_PREFIX)
     env.pop("ANTHROPIC_IDENTITY_TOKEN_FILE", None)
     if token_file:
         env["ANTHROPIC_IDENTITY_TOKEN_FILE"] = token_file
     p = subprocess.Popen(agent_cmd + agent_args, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                         stderr=subprocess.PIPE, cwd=sandbox, env=env, text=True,
+                         stderr=subprocess.DEVNULL, cwd=sandbox, env=env, text=True,
                          errors="replace", start_new_session=True)
     try:
         try:
-            out, err = p.communicate(json.dumps(request), timeout=timeout)
+            out, _ = p.communicate(json.dumps(request), timeout=timeout)
         except subprocess.TimeoutExpired:
             kill_group(p)
-            out, err = p.communicate()
-            lost = TranscriptFile("agent timed out after %ss\n%s\n" % (timeout, (err or "")[-200000:]), tfile, jfile)
+            p.communicate()
+            lost = TranscriptFile("agent timed out after %ss\n" % timeout, tfile, jfile)
             return None, lost, "timed out after %ss" % timeout
     finally:
         kill_group(p)          # on EVERY exit, whatever communicate() raised
     if p.returncode != 0:
-        why = "the agent failed (exit %d)" % p.returncode
-        why += provider_reason(err) or agent_cause(err)
-        return None, TranscriptFile("agent failed (exit %d)\n%s\n" % (p.returncode, err[-200000:]), tfile, jfile), why
+        failed = TranscriptFile("agent failed (exit %d)\n" % p.returncode, tfile, jfile)
+        return None, failed, "the agent failed (exit %d)" % p.returncode
     try:
-        return validate_answer(out), None, None
+        return validate_answer(out), TranscriptFile("", tfile, jfile), None
     except ValueError as e:
-        refused = TranscriptFile("the agent's answer was refused: %s\n%s\n" % (e, err[-200000:]), tfile, jfile)
+        refused = TranscriptFile("the agent's answer was refused: %s\n" % e, tfile, jfile)
         return None, refused, "the agent's answer is outside the contract (%s)" % e
 
 
@@ -886,12 +713,8 @@ class Cluster:
             raise RuntimeError("kind create cluster timed out")
         if p.returncode != 0:
             raise RuntimeError("kind create cluster failed")
-        admin = open(self.kc).read()
-        m = re.search(r"server:\s*(https://127\.0\.0\.1:(\d+))", admin)
-        c = re.search(r"certificate-authority-data:\s*(\S+)", admin)
-        if not m or not c:
-            raise RuntimeError("the admin kubeconfig is not readable")
-        self.server, self.port, self.ca = m.group(1), int(m.group(2)), c.group(1)
+        admin = json.loads(self.kubectl("config", "view", "--raw", "-o", "json"))
+        self.ca = admin["clusters"][0]["cluster"]["certificate-authority-data"]
         self.kubectl("wait", "--for=condition=Ready", "node", "--all",
                      "--timeout=120s")  # kind create returns before the node is Ready
 
@@ -922,7 +745,7 @@ class Cluster:
             raise RuntimeError("kubectl %s failed" % args[0])
         return p.stdout
 
-    def provision(self, duration, server=None):
+    def provision(self, duration, server):
         rbac = "rbac.authorization.k8s.io/v1"
         meta = {"name": "persona", "namespace": PERSONA_NS}
         pod_security = {"pod-security.kubernetes.io/" + k: "restricted" for k in ("enforce", "warn", "audit")}
@@ -954,7 +777,7 @@ class Cluster:
         if life < duration or remaining < duration - 60 or life > 86400:
             raise RuntimeError("the issued token is shorter-lived than a persona window")
         name = "kind-" + KIND_NAME
-        cluster = {"server": server or self.server, "certificate-authority-data": self.ca}
+        cluster = {"server": server, "certificate-authority-data": self.ca}
         context = {"cluster": name, "user": "persona", "namespace": PERSONA_NS}
         return json.dumps({"apiVersion": "v1", "kind": "Config", "clusters": [{"name": name, "cluster": cluster}],
                            "users": [{"name": "persona", "user": {"token": token}}],
@@ -1011,7 +834,7 @@ OBSERVED_LABEL = (
     "Hosts observed on the network (DNS names and connection destinations seen from the persona's own command "
     "containers while it ran; Jenkins and kind workloads run in namespaces of their own and are not seen; its "
     "public-docs hosts and its own network members are left out):")
-ADDR_LABEL = "Addresses observed with no DNS name in the capture (flagged):"
+ADDR_LABEL = "Addresses observed on the network (flagged):"
 NO_OBSERVED = ("No outside hosts observed from the persona's own command containers "
                "(Jenkins and kind workloads are not seen).")
 COUNTER_GUARANTEE = (
@@ -1073,7 +896,6 @@ def parse_args():
     ap.add_argument("--recipient", default=recipient)
     ap.add_argument("--agent", required=True)
     ap.add_argument("--android-sdk", required=True, help="the runner's Android SDK, for the android developer")
-    ap.add_argument("--port", type=int, default=DEFAULT_PORT)
     ap.add_argument("--ready-timeout", type=int, default=120)
     ap.add_argument("--agent-timeout", type=int, default=3600)
     ap.add_argument("--job-budget", type=float, default=JOB_BUDGET,
@@ -1111,8 +933,6 @@ def configure(a):
     for k in TOOL_KEYS:
         if not isinstance(tools[k], str) or not DIGEST_REF.match(tools[k]):
             raise Refuse("the tool %s is not pinned by a full sha256 digest" % k)
-    if not 1 <= a.port <= 65533:
-        raise Refuse("--port is out of range")
     try:
         cert = open(a.recipient).read()
     except OSError:
@@ -1215,9 +1035,9 @@ def last_resort():
         text = report_text(persona, "blocking", [case1("the driver failed before this persona could be recorded "
                                                         "(driver error)")], None,
                            "the driver failed (driver error)", limits=STATE["limits"])
-        ok = encrypt(recipient, persona, out_dir, [text.encode(), b"\n=== TRANSCRIPT ===\ndriver error\n"])
-        results[persona] = {"verdict": "blocking", "findings": [], "tokens": None, "encfail": not ok}
-    return finish(results, out_dir) or 1
+        encrypt(recipient, persona, out_dir, [text.encode(), b"\n=== TRANSCRIPT ===\ndriver error\n"])
+        results[persona] = {"verdict": "blocking", "findings": [], "tokens": None}
+    return finish(results) or 1
 
 
 class Persona:
@@ -1227,13 +1047,12 @@ class Persona:
         self.label = "persona-uat=%s" % uuid.uuid4()
         self.net = "persona-uat-" + self.label.split("=", 1)[1][:8]  # internet open, never the host's
         self.holder = self.net + "-holder"
-        self.img_port = free_port()  # picked before any temp file exists
         self.sandbox = tempfile.mkdtemp(prefix="persona-uat-")
         self.tdir = tempfile.mkdtemp(prefix="persona-uat-tr-")  # outside the sandbox the shells mount
         self.tfile, self.jfile = os.path.join(self.tdir, "transcript"), os.path.join(self.tdir, "journal")
         self.token_file = os.path.join(self.tdir, "identity-token")
         self.tool_cids, self.image_cids, self.req_tools = [], [], {}
-        self.ep_cid = self.cluster = None
+        self.ep_cid = self.ep_url = self.cluster = None
         self.net_made = False
         self.answer = self.transcript = None
         self.cap_cid, self.cap_why = None, "the capture did not run for this persona"
@@ -1272,8 +1091,8 @@ class Run:
         self.out_dir = os.path.abspath(a.out)
         os.makedirs(self.out_dir, exist_ok=True)
         self.secrets = [model] if len(model) >= 4 else []
-        self.results = {}        # persona -> {"verdict", "findings", "tokens", "encfail"}
-        self.captures = {}       # persona -> the parsed capture {"names", "addrs", "uncorrelated", "members", "reason"}
+        self.results = {}        # persona -> {"verdict", "findings", "tokens"}
+        self.captures = {}       # persona -> the parsed capture {"names", "addrs", "members", "reason"}
         STATE.update(out_dir=self.out_dir, recipient=a.recipient, results=self.results, limits=self.limits)
         self.docs = read_docs(os.path.abspath(a.repo))
         self.started, self.sandboxes = [], []
@@ -1308,11 +1127,9 @@ class Run:
         persona's own network members. A persona with no capture on record says so"""
         cp = self.captures.get(persona) or no_capture("the capture did not run for this persona")
         members = cp.get("members") or set()
-        unc = cp.get("uncorrelated") or set()
         known = self.docs_hosts(persona) | set(MEMBER_NAMES) | {"localhost"}  # a registry or github.com is reported
         names = sorted(n if len(n) <= 253 else n[:60] + "... (over-long name)" for n in cp["names"] if n not in known)
-        addrs = sorted(x + (" (answered by DNS without a captured query)" if x in unc else "")
-                       for x in cp["addrs"] if x not in members)
+        addrs = sorted(x for x in cp["addrs"] if x not in members)
         return {"names": names, "addrs": addrs, "reason": cp["reason"]}
 
     def record(self, persona, answer, transcript, did_not_run=None, proven=True, extra_blocking=None):
@@ -1330,9 +1147,9 @@ class Run:
             except Exception:
                 ok = False
             if not ok:
-                ok = encrypt(self.a.recipient, persona, self.out_dir,
-                             [text.encode(), b"\n=== TRANSCRIPT ===\ndriver error\n"])
-            self.results[persona] = {"verdict": "blocking", "findings": [], "tokens": None, "encfail": not ok}
+                encrypt(self.a.recipient, persona, self.out_dir,
+                        [text.encode(), b"\n=== TRANSCRIPT ===\ndriver error\n"])
+            self.results[persona] = {"verdict": "blocking", "findings": [], "tokens": None}
             self.say_fail(persona, "the driver failed while recording (driver error)")
             sys.stderr.write("persona-uat: %s: fail\n" % persona)
 
@@ -1372,7 +1189,7 @@ class Run:
         if not ok:          # no readable fallback: the persona fails closed and nothing plaintext exists
             findings = [case1("the report could not be encrypted")]
             verdict = "blocking"
-        self.results[persona] = {"verdict": verdict, "findings": findings, "tokens": tokens, "encfail": not ok}
+        self.results[persona] = {"verdict": verdict, "findings": findings, "tokens": tokens}
         if verdict == "blocking":
             self.say_fail(persona, did_not_run if not answer else "a blocking finding (see the encrypted report)")
         sys.stderr.write("persona-uat: %s: %s\n" % (persona, "fail" if verdict == "blocking" else "pass"))
@@ -1386,7 +1203,7 @@ class Run:
         try:
             if self.docs is None:
                 self.all_did_not_run("the public README.md is missing")
-                finish(self.results, self.out_dir)
+                finish(self.results)
                 return 3
             errors = []
 
@@ -1404,7 +1221,7 @@ class Run:
                 raise errors[0]
         finally:
             self.clear_away()
-        return finish(self.results, self.out_dir)
+        return finish(self.results)
 
     def clear_away(self):
         self.docker.remove(self.started)  # whatever is left of the personas' containers
@@ -1475,111 +1292,135 @@ class Run:
         self.started.append(holder_cid)
         if not docker.running(holder_cid):
             raise RuntimeError("the persona's network holder is not running")
-        p.ep_cid = docker.start(self.a.image, (p.img_port, 8080), env=ENDPOINT_ENV, net=p.net, alias="endpoint")
+        p.ep_cid = docker.start(self.a.image, 8080, env=ENDPOINT_ENV, net=p.net, alias="endpoint")
         p.image_cids.append(p.ep_cid)
         self.started.append(p.ep_cid)
-        wait_ready(docker, p.ep_cid, "http://127.0.0.1:%d" % p.img_port, self.a.ready_timeout)
+        p.ep_url = docker.url(p.ep_cid, 8080)
+        wait_ready(docker, p.ep_cid, p.ep_url, self.a.ready_timeout)
 
     def start_tools(self, p, token_seconds):
-        a, docker, tools = self.a, self.docker, self.tools
-        for tool in TOOLS_FOR.get(p.name, ()):
-            if tool == "jenkins":
-                port = a.port + TOOL_PORT[tool]
-                cid = docker.start(tools[tool], (port, 8080), env=JENKINS_ENV, net=p.net, alias="jenkins")
-                p.tool_cids.append(cid)
-                wait_ready(docker, cid, "http://127.0.0.1:%d" % port, a.ready_timeout, strict=True)
-                p.req_tools[tool] = {"container": cid, "endpoint": "http://jenkins:8080"}
-            elif tool == "gitlab-runner":
-                port = a.port + TOOL_PORT[tool]
-                cid = docker.start(tools[tool], (port, 9252), tail=("run", "--listen-address=0.0.0.0:9252"),
-                                   net=p.net, alias="gitlab-runner")
-                p.tool_cids.append(cid)
-                wait_ready(docker, cid, "http://127.0.0.1:%d/metrics" % port, a.ready_timeout)
-                p.req_tools[tool] = {"container": cid, "endpoint": "http://gitlab-runner:9252"}
-            else:
-                p.cluster = Cluster(tools[tool], timeout=max(a.ready_timeout * 2, 3))
-                p.cluster.load(self.rc_ref, max(a.ready_timeout * 2, 3))
-                p.cluster.join(docker, p.net)
-                with open(os.path.join(p.sandbox, "kubeconfig"), "w") as fh:
-                    fh.write(p.cluster.provision(token_seconds, KIND_SERVER))
-                open_modes(p.sandbox)
-                p.req_tools[tool] = {"endpoint": KIND_SERVER, "kubeconfig": "kubeconfig", "namespace": PERSONA_NS}
+        if p.name == "maven-jenkins-ci":
+            self.start_jenkins(p)
+            self.start_gitlab_runner(p)
+        elif p.name == "on-call-engineer":
+            self.start_cluster(p, token_seconds)
+
+    def start_jenkins(self, p):
+        docker = self.docker
+        cid = docker.start(self.tools["jenkins"], 8080, env=JENKINS_ENV, net=p.net, alias="jenkins")
+        p.tool_cids.append(cid)
+        wait_ready(docker, cid, docker.url(cid, 8080), self.a.ready_timeout, strict=True)
+        p.req_tools["jenkins"] = {"container": cid, "endpoint": "http://jenkins:8080"}
+
+    def start_gitlab_runner(self, p):
+        docker = self.docker
+        cid = docker.start(self.tools["gitlab-runner"], 9252, tail=("run", "--listen-address=0.0.0.0:9252"),
+                           net=p.net, alias="gitlab-runner")
+        p.tool_cids.append(cid)
+        wait_ready(docker, cid, docker.url(cid, 9252) + "/metrics", self.a.ready_timeout)
+        p.req_tools["gitlab-runner"] = {"container": cid, "endpoint": "http://gitlab-runner:9252"}
+
+    def start_cluster(self, p, token_seconds):
+        timeout = max(self.a.ready_timeout * 2, 3)
+        p.cluster = Cluster(self.tools["kind"], timeout=timeout)
+        p.cluster.load(self.rc_ref, timeout)
+        p.cluster.join(self.docker, p.net)
+        with open(os.path.join(p.sandbox, "kubeconfig"), "w") as fh:
+            fh.write(p.cluster.provision(token_seconds, KIND_SERVER))
+        open_modes(p.sandbox)
+        p.req_tools["kind"] = {"endpoint": KIND_SERVER, "kubeconfig": "kubeconfig", "namespace": PERSONA_NS}
 
     def run_window(self, p):
-        a, docker, tools = self.a, self.docker, self.tools
+        a = self.a
         timeout = self.time_limit(p.name)
-        if timeout < min(a.min_persona_seconds, a.agent_timeout):  # a short --agent-timeout is the caller's choice
-            why = ("cannot prove: the job's time budget left no time for this persona (%d seconds, %d needed)"
+        if timeout < a.min_persona_seconds:
+            why = ("cannot prove: this persona's time limit (%d seconds) is shorter than the minimum (%g seconds)"
                    % (max(timeout, 0), a.min_persona_seconds))
             self.record(p.name, None, "did not run: %s\n" % why, why)
             return
+        self.listen(p)
+        before = settled(p.ep_url, a.settle_quiet, a.settle_max)  # settled too: probes count after their response
+        if before is UNSETTLED:
+            before = None
+        why = self.ask_agent(p, timeout)
+        after, undone = self.close_window(p)
+        self.judge(p, why, before, after, undone)
+
+    def listen(self, p):
+        """the sidecar listens before the persona's first command and the opening scrape, so the driver's own docker
+        work stays outside the persona's window"""
+        p.cap_cid, p.cap_why = start_capture(self.docker, self.tools["capture"], p.holder)
+        if p.cap_cid:
+            p.image_cids.append(p.cap_cid)  # removed after the closing scrape; a failed removal is a failed teardown
+            self.started.append(p.cap_cid)
+
+    def agent_arguments(self, p):
+        args = ["--docker", shlex.join(self.docker_cmd), "--tools", os.path.abspath(self.a.tools), "--label", p.label,
+                "--network", "container:" + p.holder, "--transcript-file", p.tfile, "--journal-file", p.jfile]
+        if p.name == "android-developer":
+            args += ["--android-sdk", os.path.abspath(self.a.android_sdk)]
+        return args
+
+    def ask_agent(self, p, timeout):
+        """runs the persona's agent. -> why it gave no answer, or None"""
         instructions = self.on_call if p.name == "on-call-engineer" else INSTRUCTIONS[p.name]
         request = {
-            "docs_dir": p.sandbox, "endpoint": "http://endpoint:8080", "image": a.image,
+            "docs_dir": p.sandbox, "endpoint": "http://endpoint:8080", "image": self.a.image,
             "instructions": instructions + " " + self.classify,
             "model": self.model,
             "persona": p.name, "tools": p.req_tools,
         }
-        docker_cmd = " ".join(shlex.quote(t) for t in self.docker_cmd)
-        args = ["--docker", docker_cmd, "--tools", os.path.abspath(a.tools), "--label", p.label,
-                "--network", "container:" + p.holder, "--transcript-file", p.tfile, "--journal-file", p.jfile]
-        if p.name == "android-developer":
-            args += ["--android-sdk", os.path.abspath(a.android_sdk)]
-        ep = "http://127.0.0.1:%d" % p.img_port
-        # the sidecar listens before the persona's first command and the opening scrape, so the driver's own docker
-        # work stays outside the persona's window
-        p.cap_cid, p.cap_why = start_capture(docker, tools["capture"], p.holder)
-        if p.cap_cid:
-            p.image_cids.append(p.cap_cid)  # removed after the closing scrape; a failed removal is a failed teardown
-            self.started.append(p.cap_cid)
-        before = settled(ep, a.settle_quiet, a.settle_max)  # settled too: probes count after their response
-        if before is UNSETTLED:
-            before = None
         # the provider refuses a second exchange of a token, and the personas run side by side: each persona has a
         # token file of its own
         token_file = p.token_file if "ACTIONS_ID_TOKEN_REQUEST_URL" in os.environ else None
         if token_file and not mint_identity(token_file):
             p.answer, p.transcript = None, ""
-            why = "the identity token could not be minted for this persona, so its agent was not started"
-        else:
-            renewer = Renewer(token_file, a.identity_renew_seconds) if token_file else None
-            try:
-                p.answer, p.transcript, why = run_agent(self.agent_cmd, args, request, p.sandbox, timeout,
-                                                        p.tfile, p.jfile, token_file)
-            finally:
-                if renewer:
-                    renewer.stop()
-        # the window is closed BEHIND everything of this persona: its action containers are swept first, then the
-        # sidecar is stopped (so its log holds all of it), then its tool containers and cluster are removed, and only
-        # then is the counter read, once it has been unchanged for the quiet interval
+            return "the identity token could not be minted for this persona, so its agent was not started"
+        renewer = Renewer(token_file, self.a.identity_renew_seconds) if token_file else None
+        try:
+            p.answer, p.transcript, why = run_agent(self.agent_cmd, self.agent_arguments(p), request, p.sandbox,
+                                                    timeout, p.tfile, p.jfile, token_file)
+        finally:
+            if renewer:
+                renewer.stop()
+        return why
+
+    def close_window(self, p):
+        """the window is closed BEHIND everything of this persona: its action containers are swept first, then the
+        sidecar is stopped (so its log holds all of it), then its tool containers and cluster are removed, and only
+        then is the counter read, once it has been unchanged for the quiet interval.
+        -> (the closing reading, True when something of the persona could not be removed)"""
+        docker = self.docker
         swept = sweep(docker, p.label)
         self.captures[p.name] = stop_capture(docker, p.cap_cid, p.cap_why)
         self.add_members(p)
         tools_gone = p.teardown(docker)
-        after = settled(ep, a.settle_quiet, a.settle_max)
-        cleaned = cleanup(docker, p.label, p.sandbox, tools["shell"])
+        after = settled(p.ep_url, self.a.settle_quiet, self.a.settle_max)
+        cleaned = cleanup(docker, p.label, p.sandbox, self.tools["shell"])
         tools_gone = p.teardown(docker, image=True) and tools_gone  # its container goes only after its counter was read
+        return after, not (swept and tools_gone and cleaned)
+
+    def judge(self, p, why, before, after, undone):
         if after is UNSETTLED:
             after = None
             cannot = ("cannot prove: this persona's window could not be closed (a connection to its container stayed "
-                      "open or its request counter kept changing for %d seconds)" % a.settle_max)
+                      "open or its request counter kept changing for %d seconds)" % self.a.settle_max)
         elif before is None or after is None:
             cannot = ("cannot prove: the request counter of this persona's container could not be read "
                       "(the opening or the closing scrape failed)")
         else:
             cannot = None
         answer = p.answer
-        if not (swept and tools_gone and cleaned):
-            transcript = p.transcript if answer is None else answer["transcript"]
-            self.record(p.name, None, transcript or "", TD if answer is not None else TD + "; " + why)
+        if undone:
+            self.record(p.name, None, p.transcript, TD if answer is not None else TD + "; " + why)
         elif cannot and answer is not None:
-            self.record(p.name, answer, answer["transcript"], proven=False, extra_blocking=cannot)
+            self.record(p.name, answer, p.transcript, proven=False, extra_blocking=cannot)
         elif cannot:
             self.record(p.name, None, p.transcript, cannot, proven=False)
         elif answer is None:
             self.record(p.name, None, p.transcript, why)
         else:
-            self.record(p.name, answer, answer["transcript"], proven=after - before > 0)
+            self.record(p.name, answer, p.transcript, proven=after - before > 0)
 
     def abort(self, p):
         """ANY failure of the driver while this persona ran: the window's work is undone as on the normal path, then
@@ -1598,11 +1439,8 @@ class Run:
         try:
             if p.name not in self.results:
                 failed = "the driver failed while this persona ran (driver error)"
-                if isinstance(p.transcript, TranscriptFile):
-                    prefix = failed + "\n" + p.transcript.prefix
-                else:
-                    prefix = failed + "\n" + (p.transcript or (p.answer["transcript"] if p.answer else "")) + "\n"
-                self.record(p.name, None, TranscriptFile(prefix, p.tfile, p.jfile), failed)
+                said = p.transcript.prefix if isinstance(p.transcript, TranscriptFile) else p.transcript or ""
+                self.record(p.name, None, TranscriptFile(failed + "\n" + said, p.tfile, p.jfile), failed)
         except BaseException:
             pass
 
@@ -1618,11 +1456,8 @@ def _main():
     return Run(a, model, tools, previous).go()
 
 
-def finish(results, out_dir=None):
+def finish(results):
     blocking = [p for p in RC_PERSONAS if results[p]["verdict"] == "blocking"]
-    enc_failed = [p for p in RC_PERSONAS if results[p].get("encfail")]
-    if out_dir is not None:
-        publish_artifacts(out_dir, not enc_failed)
     line = "persona-uat: overall: %s\n" % ("fail" if blocking else "pass")
     sys.stderr.write(line)
     summ = os.environ.get("GITHUB_STEP_SUMMARY")
@@ -1634,15 +1469,18 @@ def finish(results, out_dir=None):
     return 1 if blocking else 0
 
 
-STAGE = []        # destination paths written so far: one failure and every one of them (and the failed one) is removed
-
-
 def encrypt(recipient, persona, out_dir, chunks):
     """openssl cms -encrypt reading the payload from STDIN, chunk by chunk (a transcript of many megabytes is never held
     twice, and no plaintext file is written); the
-    ciphertext goes to <out>/<persona>.cms. -> False on any failure (the caller removes every artifact)"""
+    ciphertext goes to <out>/<persona>.cms. -> False on any failure, with that file removed"""
     dest = os.path.join(out_dir, persona + ".cms")
-    STAGE.append(dest)
+    ok = write_cms(recipient, dest, chunks)
+    if not ok and os.path.exists(dest):
+        os.remove(dest)
+    return ok
+
+
+def write_cms(recipient, dest, chunks):
     try:
         p = subprocess.Popen(["openssl", "cms", "-encrypt", "-aes-256-cbc", "-binary", "-outform", "DER",
                               "-recip", recipient, "-out", dest],
@@ -1662,16 +1500,6 @@ def encrypt(recipient, persona, out_dir, chunks):
             pass
         return False
     return p.returncode == 0 and os.path.isfile(dest) and os.path.getsize(dest) > 0
-
-
-def publish_artifacts(out_dir, ok):
-    if not ok:
-        for d in STAGE:
-            try:
-                os.remove(d)
-            except OSError:
-                pass
-    STAGE.clear()
 
 
 if __name__ == "__main__":

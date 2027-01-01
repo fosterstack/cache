@@ -2,8 +2,7 @@
 # bin/release-tag-verify.sh vX.Y.Z, the name of the tag that started the run, in a clone with the tags and origin's branches.
 # Writes ./candidate.json, or exits 1 with "release-tag-verify: <what>". Needs gh, skopeo and GITHUB_REPOSITORY.
 set -euo pipefail
-die() { echo "release-tag-verify: $*" >&2; exit 1; }
-is_digest() { local hex=${1#sha256:}; [[ $1 == "sha256:$hex" && ${#hex} -eq 64 && $hex != *[!0123456789abcdef]* ]]; }
+. "${BASH_SOURCE%/*}/release-common.sh"
 [ $# = 1 ] || die "usage: release-tag-verify.sh vX.Y.Z"
 registry=ghcr.io/fosterstack/cache-candidates
 
@@ -24,8 +23,10 @@ check_commit() {
   mkdir -m 700 "$scratch/gnupg"
   GNUPGHOME="$scratch/gnupg" gpg --batch --quiet --import "$scratch/web-flow.gpg" 2> /dev/null ||
     die "the pinned web-flow key does not import"
-  local sha runs name out
-  for sha in $(git rev-list "origin/main..$commit"); do
+  local sha commits runs name out
+  commits=$(git rev-list "origin/main..$commit" 2> /dev/null) ||
+    die "cannot list the commits origin/main..$commit"
+  for sha in $commits; do
     GNUPGHOME="$scratch/gnupg" git -c "gpg.ssh.allowedSignersFile=$scratch/all-signers" \
       verify-commit "$sha" > /dev/null 2>&1 \
       || die "commit $sha is not signed by an allowed or commit signer or by GitHub's web-flow key"

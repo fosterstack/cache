@@ -2,7 +2,10 @@ package blobstore
 
 import (
 	"bytes"
+	"errors"
 	"io"
+	"io/fs"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -149,8 +152,8 @@ func TestPathEscapeIsRejectedNotJustSanitized(t *testing.T) {
 		t.Fatalf("Put with traversal key: err = %v, want ErrInvalidKey", err)
 	}
 	// Confirm nothing escaped the root.
-	outside := filepath.Join(filepath.Dir(s.Root()), "outside")
-	if _, statErr := s.Stat("outside"); statErr == nil {
-		t.Fatalf("unexpected file materialized at %s", outside)
+	outside := filepath.Join(filepath.Dir(s.root.Name()), "outside")
+	if _, statErr := os.Stat(outside); !errors.Is(statErr, fs.ErrNotExist) {
+		t.Fatalf("stat %s: err = %v, want not exist", outside, statErr)
 	}
 }

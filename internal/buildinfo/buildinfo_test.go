@@ -28,24 +28,16 @@ func TestFIPSNoteMatchesRuntimeState(t *testing.T) {
 	if note == "" {
 		t.Fatal("FIPSNote() is empty; it must always report a posture")
 	}
-	if got.FIPS140 {
-		if !strings.HasPrefix(note, "active") {
-			t.Errorf("FIPSNote() = %q, want it to start with %q under a FIPS build", note, "active")
-		}
-		// The certificate number is what an assessor is looking for.
-		if !strings.Contains(note, "5581") {
-			t.Errorf("FIPSNote() = %q, want it to name the CMVP certificate", note)
-		}
-	} else if note != "off" {
-		t.Errorf("FIPSNote() = %q, want %q on a standard build", note, "off")
+	if strings.HasPrefix(note, "active") != got.FIPS140 {
+		t.Errorf("FIPSNote() = %q with mode enabled = %v", note, got.FIPS140)
+	}
+	if strings.Contains(note, "5581") != (got.FIPS140 && got.validatedModule()) {
+		t.Errorf("FIPSNote() = %q with mode enabled = %v and module %q", note, got.FIPS140, got.FIPSModule)
 	}
 }
 
 // REQ-FIPS-002: the posture line must tell the truth in every
-// combination of runtime mode and build-time module selection. The
-// forced-standard case (mode on, no module selected) previously
-// over-claimed the certificate - the exact discrepancy the Sep 10
-// review recorded and the Sep 12 review found still reported as a pass.
+// combination of runtime mode and build-time module selection.
 func TestFIPSNoteIsTruthfulPerModeAndModule(t *testing.T) {
 	cases := []struct {
 		name string
@@ -107,23 +99,10 @@ func TestFIPSNoteIsTruthfulPerModeAndModule(t *testing.T) {
 	}
 }
 
-// swapReadBuildInfo overrides the readBuildInfo seam for one test and
-// restores it afterwards. See the seam's comment in buildinfo.go: under
-// `go test` debug.ReadBuildInfo always succeeds, so the failure paths
-// can only be reached by substitution.
-func swapReadBuildInfo(t *testing.T, f func() (*debug.BuildInfo, bool)) {
-	t.Helper()
-	orig := readBuildInfo
-	readBuildInfo = f
-	t.Cleanup(func() { readBuildInfo = orig })
-}
-
 // A binary stripped of build info (ok=false) must still report a usable
 // Info: Version "unknown", no VCS fields, and the real runtime FIPS mode.
 func TestReadWithoutBuildInfoReportsUnknown(t *testing.T) {
-	swapReadBuildInfo(t, func() (*debug.BuildInfo, bool) { return nil, false })
-
-	got := Read()
+	got := fromBuildInfo(nil, false)
 	if got.Version != "unknown" {
 		t.Errorf("Version = %q, want %q", got.Version, "unknown")
 	}
@@ -141,31 +120,24 @@ func TestReadWithoutBuildInfoReportsUnknown(t *testing.T) {
 // An empty Main.Version (as some stripped or pre-1.24 test binaries
 // report) must fall back to "unknown", never an empty string.
 func TestReadEmptyMainVersionFallsBackToUnknown(t *testing.T) {
-	swapReadBuildInfo(t, func() (*debug.BuildInfo, bool) {
-		return &debug.BuildInfo{}, true
-	})
-
-	if got := Read(); got.Version != "unknown" {
+	if got := fromBuildInfo(&debug.BuildInfo{}, true); got.Version != "unknown" {
 		t.Errorf("Version = %q, want %q for an empty Main.Version", got.Version, "unknown")
 	}
 }
 
-// Read must pick the VCS and FIPS settings out of the build-info settings
+// fromBuildInfo must pick the VCS and FIPS settings out of the build-info settings
 // list — the release binary's version/commit line depends on exactly this.
 func TestReadParsesVersionAndSettings(t *testing.T) {
-	swapReadBuildInfo(t, func() (*debug.BuildInfo, bool) {
-		bi := &debug.BuildInfo{}
-		bi.Main.Version = "v0.2.0"
-		bi.Settings = []debug.BuildSetting{
-			{Key: "vcs.revision", Value: "deadbeefcafe"},
-			{Key: "vcs.modified", Value: "true"},
-			{Key: "GOFIPS140", Value: "v1.26.0-cd900eea"},
-			{Key: "CGO_ENABLED", Value: "0"}, // unrelated keys are ignored
-		}
-		return bi, true
-	})
+	bi := &debug.BuildInfo{}
+	bi.Main.Version = "v0.2.0"
+	bi.Settings = []debug.BuildSetting{
+		{Key: "vcs.revision", Value: "deadbeefcafe"},
+		{Key: "vcs.modified", Value: "true"},
+		{Key: "GOFIPS140", Value: "v1.26.0-cd900eea"},
+		{Key: "CGO_ENABLED", Value: "0"}, // unrelated keys are ignored
+	}
 
-	got := Read()
+	got := fromBuildInfo(bi, true)
 	if got.Version != "v0.2.0" {
 		t.Errorf("Version = %q, want v0.2.0", got.Version)
 	}
@@ -182,14 +154,11 @@ func TestReadParsesVersionAndSettings(t *testing.T) {
 
 // vcs.modified with any value other than "true" means a clean tree.
 func TestReadCleanTreeIsNotModified(t *testing.T) {
-	swapReadBuildInfo(t, func() (*debug.BuildInfo, bool) {
-		bi := &debug.BuildInfo{}
-		bi.Main.Version = "v0.2.0"
-		bi.Settings = []debug.BuildSetting{{Key: "vcs.modified", Value: "false"}}
-		return bi, true
-	})
+	bi := &debug.BuildInfo{}
+	bi.Main.Version = "v0.2.0"
+	bi.Settings = []debug.BuildSetting{{Key: "vcs.modified", Value: "false"}}
 
-	if got := Read(); got.Modified {
+	if got := fromBuildInfo(bi, true); got.Modified {
 		t.Error("Modified = true, want false for vcs.modified=false")
 	}
 }

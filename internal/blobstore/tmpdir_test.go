@@ -21,11 +21,10 @@ import (
 const storeTempDir = "+tmp"
 
 // generatedShape is a leaf shaped exactly like a generated temporary name.
-const generatedShape = ".tmp-0123456789abcdef0123456789abcdef"
+const generatedShape = ".tmp-ABCDEFGHIJKLMNOPQRSTUV2345"
 
 // tmpLeafKeys are keys whose leaf starts with ".tmp-", with the path each
-// one has always had (relPath at 6195872: shard = the leaf's first two
-// characters).
+// one has always had (shard = the leaf's first two characters).
 var tmpLeafKeys = []struct{ key, rel string }{
 	{".tmp-x", ".t/.tmp-x"},
 	{"a/b/.tmp-y", "a/b/.t/.tmp-y"},
@@ -111,8 +110,8 @@ func (r *stagingReader) Read(p []byte) (int, error) {
 	case 1:
 		return copy(p, r.payload[:1]), nil
 	case 2:
-		r.tempSeen = names(r.t, filepath.Join(r.s.Root(), storeTempDir))
-		r.shardSaw = names(r.t, filepath.Join(r.s.Root(), r.shardDir))
+		r.tempSeen = names(r.t, filepath.Join(r.s.root.Name(), storeTempDir))
+		r.shardSaw = names(r.t, filepath.Join(r.s.root.Name(), r.shardDir))
 		return copy(p, r.payload[1:]), nil
 	default:
 		return 0, io.EOF
@@ -144,13 +143,18 @@ func TestPutStagesItsTemporaryFileInTheTempDir(t *testing.T) {
 	if _, err := s.Put("a/b/.tmp-y", r); err != nil {
 		t.Fatalf("Put: %v", err)
 	}
-	if len(r.tempSeen) != 1 || !strings.HasPrefix(r.tempSeen[0], ".tmp-") {
-		t.Errorf("temporary directory during the write = %v, want one .tmp- file", r.tempSeen)
+	if len(r.tempSeen) != 1 {
+		t.Fatalf("temporary directory during the write = %v, want one file", r.tempSeen)
+	}
+	const base32Alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"
+	text, found := strings.CutPrefix(r.tempSeen[0], ".tmp-")
+	if !found || len(text) < 26 || strings.Trim(text, base32Alphabet) != "" {
+		t.Errorf("temporary file name = %q, want .tmp- and at least 26 base32 characters", r.tempSeen[0])
 	}
 	if len(r.shardSaw) != 0 {
 		t.Errorf("shard directory during the write = %v, want empty", r.shardSaw)
 	}
-	if got := names(t, filepath.Join(s.Root(), storeTempDir)); len(got) != 0 {
+	if got := names(t, filepath.Join(s.root.Name(), storeTempDir)); len(got) != 0 {
 		t.Errorf("temporary directory after the write = %v, want empty", got)
 	}
 	if got := readAll(t, s, "a/b/.tmp-y"); got != "payload" {
@@ -168,7 +172,7 @@ func TestTempDirHasTheStoreDirectoryMode(t *testing.T) {
 	if _, err := s.Put("abc", strings.NewReader("x")); err != nil {
 		t.Fatalf("Put: %v", err)
 	}
-	info, err := os.Stat(filepath.Join(s.Root(), storeTempDir))
+	info, err := os.Stat(filepath.Join(s.root.Name(), storeTempDir))
 	if err != nil {
 		t.Fatalf("temporary directory: %v", err)
 	}
@@ -177,16 +181,20 @@ func TestTempDirHasTheStoreDirectoryMode(t *testing.T) {
 	}
 }
 
-// REQ-PROTO-003-AC4: a write whose temporary directory cannot be created
-// fails and stores nothing.
+// REQ-PROTO-003-AC4: a write with a file where the temporary directory
+// belongs fails and stores nothing.
 func TestPutFailsWhenTempDirIsAFile(t *testing.T) {
 	s := newTestStore(t)
-	if err := os.WriteFile(filepath.Join(s.Root(), storeTempDir), []byte("x"), 0o600); err != nil {
+	tempDir := filepath.Join(s.root.Name(), storeTempDir)
+	if err := os.RemoveAll(tempDir); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(tempDir, []byte("x"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	_, err := s.Put("abc", strings.NewReader("payload"))
-	if err == nil || !strings.Contains(err.Error(), "create temp dir") {
-		t.Fatalf("Put with a file at the temporary directory: err = %v, want create temp dir failure", err)
+	if err == nil || !strings.Contains(err.Error(), "create temp file") {
+		t.Fatalf("Put with a file at the temporary directory: err = %v, want create temp file failure", err)
 	}
 	if _, statErr := s.Stat("abc"); !errors.Is(statErr, ErrNotFound) {
 		t.Fatalf("blob must not exist after failed Put, Stat err = %v", statErr)
@@ -204,7 +212,7 @@ func TestWalkKeepsTmpLeafKeysAndReportsOnlyTempDirFiles(t *testing.T) {
 			t.Fatalf("Put %q: %v", c.key, err)
 		}
 	}
-	tempDir := filepath.Join(s.Root(), storeTempDir)
+	tempDir := filepath.Join(s.root.Name(), storeTempDir)
 	for _, n := range []string{".tmp-cafecafecafecafecafecafecafecafe", "other"} {
 		if err := os.WriteFile(filepath.Join(tempDir, n), []byte("interrupted"), 0o600); err != nil {
 			t.Fatal(err)
@@ -213,7 +221,7 @@ func TestWalkKeepsTmpLeafKeysAndReportsOnlyTempDirFiles(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(tempDir, "subdir"), 0o750); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(s.Root(), ".tmp-probe-0001"), []byte("probe"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(s.root.Name(), ".tmp-probe-0001"), []byte("probe"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 
@@ -263,7 +271,7 @@ func TestWalkLeavesEarlierVersionShardFilesAlone(t *testing.T) {
 	if _, err := s.Put("abc", strings.NewReader("payload")); err != nil {
 		t.Fatal(err)
 	}
-	leftover := filepath.Join(s.Root(), "ab", ".tmp-cafecafecafecafecafecafecafecafe")
+	leftover := filepath.Join(s.root.Name(), "ab", ".tmp-cafecafecafecafecafecafecafecafe")
 	if err := os.WriteFile(leftover, []byte("interrupted"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -292,13 +300,7 @@ func TestWalkLeavesEarlierVersionShardFilesAlone(t *testing.T) {
 // removal instead of visiting it as a blob.
 func TestInterruptedWriteLeavesNoKeyVisible(t *testing.T) {
 	s := newTestStore(t)
-	if _, err := s.Put("seed", strings.NewReader("x")); err != nil { // creates the temporary directory
-		t.Fatal(err)
-	}
-	if err := s.Delete("seed"); err != nil {
-		t.Fatal(err)
-	}
-	partial := filepath.Join(s.Root(), storeTempDir, generatedShape)
+	partial := filepath.Join(s.root.Name(), storeTempDir, generatedShape)
 	if err := os.WriteFile(partial, []byte("trunc"), 0o600); err != nil {
 		t.Fatal(err)
 	}

@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
-"""The archive tools' checker and packer (REQ-ARCHIVE-001; rules 26, 27, 29, 30, 44).
+"""The archive tools' checker and packer (REQ-ARCHIVE-001).
 
-  archive.py verify --pointer FILE --dir DIR [--pushed-digest sha256:HEX]
-  archive.py pointer-check --pointer FILE
+  archive.py verify --pointer FILE --dir DIR
   archive.py artifact --pointer FILE        print the artifact the pointer names
   archive.py pack --dir DIR --layout DIR    write an OCI layout; print REPO@sha256:<manifest digest>
   archive.py unpack --pointer FILE --layout DIR --out DIR
@@ -10,8 +9,7 @@
                                                  write the pointer naming that artifact and DIR's files
 
 Exit codes: 0 ok, 1 verification failed (names the file), 2 refused (bad input).
-This file reads nothing from its caller's surroundings and runs no other program;
-it uses argparse, hashlib, json, os, re, shutil, signal, string and sys only.
+This file reads nothing from its caller's surroundings and runs no other program.
 """
 import argparse
 import hashlib
@@ -130,22 +128,13 @@ def verify_dir(d, want):
 
 
 def cmd_verify(a):
-    digest, want = load_pointer(a.pointer)
-    pushed = a.pushed_digest
-    if pushed is not None and not is_digest(pushed):
-        die("--pushed-digest must be sha256:<64 lower-case hex>")
-    if pushed is not None and pushed != digest:
-        die("the pointer names %s but the job pushed %s" % (digest, pushed), 1)
+    _, want = load_pointer(a.pointer)
     try:
         problems = verify_dir(a.dir, want)
     except OSError as e:
         die("%s cannot be read: %s" % (a.dir, e))
     if problems:
         die("%s does not match the pointer:\n  %s" % (a.dir, "\n  ".join(problems)), 1)
-
-
-def cmd_pointer_check(a):
-    load_pointer(a.pointer)
 
 
 def cmd_artifact(a):
@@ -310,23 +299,20 @@ def _ignore_signals():
     signal.signal(signal.SIGINT, signal.SIG_IGN)
 
 
-COMMANDS = (("verify", cmd_verify, ("--pointer", "--dir"), ("--pushed-digest",)),
-            ("pointer-check", cmd_pointer_check, ("--pointer",), ()),
-            ("artifact", cmd_artifact, ("--pointer",), ()),
-            ("pack", cmd_pack, ("--dir", "--layout"), ()),
-            ("unpack", cmd_unpack, ("--pointer", "--layout", "--out"), ()),
-            ("make-pointer", cmd_make_pointer, ("--dir", "--digest", "--out"), ()))
+COMMANDS = (("verify", cmd_verify, ("--pointer", "--dir")),
+            ("artifact", cmd_artifact, ("--pointer",)),
+            ("pack", cmd_pack, ("--dir", "--layout")),
+            ("unpack", cmd_unpack, ("--pointer", "--layout", "--out")),
+            ("make-pointer", cmd_make_pointer, ("--dir", "--digest", "--out")))
 
 
 def main(argv):
     parser = argparse.ArgumentParser(prog="archive.py", allow_abbrev=False)
     commands = parser.add_subparsers(required=True)
-    for name, func, required, optional in COMMANDS:
+    for name, func, required in COMMANDS:
         command = commands.add_parser(name, allow_abbrev=False)
         for option in required:
             command.add_argument(option, required=True)
-        for option in optional:
-            command.add_argument(option)
         command.set_defaults(func=func)
     args = parser.parse_args(argv)
     args.func(args)

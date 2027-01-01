@@ -8,8 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"math"
-	"strings"
+	"slices"
 	"sync"
 
 	"github.com/fosterstack/cache/internal/blobstore"
@@ -33,7 +32,6 @@ type blobStore interface {
 	Delete(key string) error
 	Walk(fn func(key string, size int64) error) (staleTemp []string, err error)
 	RemoveStaleTemp(rel string) error
-	Root() string
 	Close() error
 }
 
@@ -43,7 +41,7 @@ type metaStore interface {
 	Lookup(key string) (metadata.Entry, bool, error)
 	Delete(key string) error
 	TotalSize() (int64, error)
-	LeastRecentlyUsed(n int) ([]metadata.Entry, error)
+	LeastRecentlyUsed() ([]metadata.Entry, error)
 	Count() (int, error)
 	All() ([]metadata.Entry, error)
 	Close() error
@@ -59,8 +57,8 @@ type Cache struct {
 
 	// evictMu serializes eviction passes. Without it concurrent Puts each read
 	// a stale total and select the same LRU candidates, repeating the candidate
-	// selection and lookups for one real eviction. Only the evict-and-recheck
-	// loop is serialized, not the blob write.
+	// selection and lookups for one real eviction. The index record and the
+	// eviction pass are serialized, not the blob write.
 	evictMu sync.Mutex
 
 	// keyMu guards keys, the per-key locks that order a key's blob replace and
@@ -78,12 +76,8 @@ type keyLock struct {
 	refs int
 }
 
-// lockKey takes key's lock and returns the function that releases it. The lock
-// is named by the lower-cased key: keys differing only in case can name one
-// blob on a case-insensitive filesystem (REQ-PROTO-003-AC4). On a
-// case-sensitive one this merely serializes two distinct blobs.
+// lockKey takes key's lock and returns the function that releases it.
 func (c *Cache) lockKey(key string) func() {
-	key = strings.ToLower(key)
 	c.keyMu.Lock()
 	kl := c.keys[key]
 	if kl == nil {
@@ -101,7 +95,6 @@ func (c *Cache) lockKey(key string) func() {
 // eviction must never wait for a client, and a key being rewritten is recent
 // anyway.
 func (c *Cache) tryLockKey(key string) (release func(), ok bool) {
-	key = strings.ToLower(key)
 	c.keyMu.Lock()
 	if c.keys[key] != nil {
 		c.keyMu.Unlock()
@@ -165,30 +158,25 @@ type ReconcileStats struct {
 
 // Reconcile repairs the metadata index against the blob store after an
 // unclean shutdown (REQ-STORE-005): blobs are truth, the index is
-// rebuildable. Blobs with no record are adopted (size from disk, recency
-// now); records whose size differs from the blob's are corrected; records
-// with no blob are dropped; stale temp files from interrupted writes are
-// removed. Nothing keeps a running total: TotalSize and EntryCount are
-// computed from the index on each call, so correcting the index corrects them.
+// rebuildable.
 func (c *Cache) Reconcile(ctx context.Context) (ReconcileStats, error) {
 	var stats ReconcileStats
 
-	indexed := map[string]int64{}
 	entries, err := c.meta.All()
 	if err != nil {
 		return stats, fmt.Errorf("cache: reconcile: read index: %w", err)
 	}
+	indexed := map[string]int64{}
 	for _, e := range entries {
 		indexed[e.Key] = e.Size
 	}
 
-	onDisk := map[string]bool{}
 	staleTemp, err := c.blobs.Walk(func(key string, size int64) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		onDisk[key] = true
 		recorded, isIndexed := indexed[key]
+		delete(indexed, key)
 		switch {
 		case !isIndexed:
 			if err := c.meta.Record(key, size); err != nil {
@@ -210,13 +198,11 @@ func (c *Cache) Reconcile(ctx context.Context) (ReconcileStats, error) {
 		return stats, fmt.Errorf("cache: reconcile: %w", err)
 	}
 
-	for _, e := range entries {
-		if !onDisk[e.Key] {
-			if err := c.meta.Delete(e.Key); err != nil {
-				return stats, fmt.Errorf("cache: reconcile: drop %q: %w", e.Key, err)
-			}
-			stats.DroppedRecords++
+	for key := range indexed {
+		if err := c.meta.Delete(key); err != nil {
+			return stats, fmt.Errorf("cache: reconcile: drop %q: %w", key, err)
 		}
+		stats.DroppedRecords++
 	}
 
 	for _, tmp := range staleTemp {
@@ -230,7 +216,8 @@ func (c *Cache) Reconcile(ctx context.Context) (ReconcileStats, error) {
 	c.log.Info("cache: reconciliation complete",
 		"adopted_blobs", stats.AdoptedBlobs,
 		"dropped_records", stats.DroppedRecords,
-		"removed_temp_files", stats.RemovedTempFiles)
+		"removed_temp_files", stats.RemovedTempFiles,
+		"corrected_sizes", stats.CorrectedSizes)
 	return stats, nil
 }
 
@@ -281,32 +268,25 @@ func (c *Cache) Put(ctx context.Context, key string, r io.Reader) (int64, error)
 	if c.maxBytes > 0 {
 		r = &capReader{r: r, limit: c.maxBytes}
 	}
-	n, err := c.putLocked(key, r)
+	releaseKey := sync.OnceFunc(c.lockKey(key))
+	defer releaseKey()
+	n, err := c.blobs.Put(key, r)
 	if err != nil {
+		if c.maxBytes > 0 && !errors.Is(err, ErrEntryTooLarge) {
+			releaseKey()
+			c.evictMu.Lock()
+			defer c.evictMu.Unlock()
+			c.evictToFit("")
+		}
 		return 0, err
 	}
 	if c.maxBytes > 0 {
-		c.evictToFit(ctx)
-	}
-	return n, nil
-}
-
-// putLocked is the replace-and-record step of Put under the key's lock; the
-// deferred unlock releases it on every return, a panicking reader included.
-func (c *Cache) putLocked(key string, r io.Reader) (int64, error) {
-	defer c.lockKey(key)()
-	n, err := c.blobs.Put(key, r)
-	if err != nil {
-		return 0, err
+		c.evictMu.Lock()
+		defer c.evictMu.Unlock()
 	}
 	if err := c.meta.Record(key, n); err != nil {
 		// REQ-STORE-004: a cache that says "stored" has stored it. An unindexed
-		// blob is invisible to eviction and totals, so the write is undone (the
-		// blob and the record the key had before this overwrite, whose blob is
-		// gone) and the client is told the truth. The deletes are best-effort:
-		// if one fails, reconciliation after an unclean shutdown adopts the
-		// orphan blob or drops the dangling record. A clean shutdown does not
-		// reconcile, so until then an orphan blob counts toward nothing.
+		// blob is invisible to eviction and totals, so the write is undone.
 		if delErr := c.blobs.Delete(key); delErr != nil {
 			c.log.Error("cache: blob cleanup after metadata failure also failed; startup reconciliation will adopt it",
 				"key", key, "record_error", err, "delete_error", delErr)
@@ -316,6 +296,10 @@ func (c *Cache) putLocked(key string, r io.Reader) (int64, error) {
 				"key", key, "record_error", err, "delete_error", delErr)
 		}
 		return 0, fmt.Errorf("cache: metadata record for %q failed, entry not stored: %w", key, err)
+	}
+	releaseKey()
+	if c.maxBytes > 0 {
+		c.evictToFit(key)
 	}
 	return n, nil
 }
@@ -340,16 +324,13 @@ func (c *Cache) Stat(key string) (int64, error) {
 
 // maxFailedEvictionBatches bounds consecutive all-failed batches in evictToFit.
 // Without it a persistent failure (a read-only data directory) turns "evict
-// until under cap" into a busy loop for the life of the request's context.
+// until under cap" into a busy loop.
 const maxFailedEvictionBatches = 3
 
 // evictToFit removes least-recently-used entries until the recorded total is at
-// or under maxBytes, or nothing is left to evict. It takes evictMu itself, so
-// callers must hold no other lock on c.
-func (c *Cache) evictToFit(ctx context.Context) {
-	c.evictMu.Lock()
-	defer c.evictMu.Unlock()
-
+// or under maxBytes, or nothing is left to evict. Callers must hold evictMu
+// and no other lock on c.
+func (c *Cache) evictToFit(keep string) {
 	total, err := c.meta.TotalSize()
 	if err != nil {
 		c.log.Error("cache: eviction: total size lookup failed", "error", err)
@@ -365,20 +346,16 @@ func (c *Cache) evictToFit(ctx context.Context) {
 	for total > c.maxBytes {
 		// One load and sort of the index serves every batch below; loading
 		// per batch repeats a full scan once per 64 entries.
-		candidates, err := c.meta.LeastRecentlyUsed(math.MaxInt)
+		candidates, err := c.meta.LeastRecentlyUsed()
 		if err != nil {
 			c.log.Error("cache: eviction: LRU lookup failed", "error", err)
 			return
 		}
+		candidates = slices.DeleteFunc(candidates, func(e metadata.Entry) bool { return e.Key == keep })
 		if len(candidates) == 0 {
 			return // nothing left to evict; cap is smaller than one entry
 		}
 		for len(candidates) > 0 && total > c.maxBytes {
-			select {
-			case <-ctx.Done():
-				return
-			default:
-			}
 			batch := candidates[:min(batchSize, len(candidates))]
 			candidates = candidates[len(batch):]
 			progressed := false

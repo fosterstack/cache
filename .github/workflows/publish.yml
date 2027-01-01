@@ -15,6 +15,7 @@ permissions: {}
 concurrency:
   group: publish
   cancel-in-progress: false
+  queue: max
 
 jobs:
   # Its own job: for a change that customers do not get the signing job must not start.
@@ -60,12 +61,13 @@ jobs:
     env:
       AWS_ROLE_ARN: arn:aws:iam::821302803867:role/fosterstack-cache-release-signing
       AWS_REGION: us-east-1
-      RELEASE_KMS_KEY_REF: awskms:///alias/fosterstack-release-signing
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 2   # the merge commit and both its parents
           persist-credentials: false
+      - name: skopeo is on the runner image
+        run: command -v skopeo
       # the merge's second parent is the commit Release ran on: the release branch's tip, or the hotfix's
       - name: find the Release run that compared the merged commit
         id: release
@@ -101,7 +103,7 @@ jobs:
       # ubuntu-24.04 image 20261129.29.1 lists no cosign (the runner image's published list, read 2026-12-10)
       - name: install cosign (pinned by checksum)
         run: bash bin/install-scanner.sh cosign
-      # ubuntu-24.04 image 20261129.29.1 lists no crane; its skopeo 1.13.3 keeps no referrers tag (list read 2026-12-10)
+      # ubuntu-24.04 image 20261129.29.1 lists no crane; its skopeo 1.13.3 changes index digests (run 2026-12-28)
       - name: install crane (pinned by checksum)
         run: bash bin/install-scanner.sh crane
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -155,8 +157,8 @@ jobs:
       - name: check Build's records against the artifacts, then sign them
         run: |
           env -u ACTIONS_ID_TOKEN_REQUEST_TOKEN -u ACTIONS_ID_TOKEN_REQUEST_URL \
-            python3 -I -B bin/chain-verify.py sign-records --stage build \
-            --template .github/policy/release-policy.template.json --digests local/witness-build/digests.json \
+            python3 -I -B bin/chain-verify.py sign-records \
+            --template .github/policy/release-policy.template.json \
             --artifacts-dir artifacts --out staged --record-dir local/witness-build \
             --record-dir local/witness-apk-ubuntu-24.04 --record-dir local/witness-apk-ubuntu-24.04-arm \
             --record-dir local/witness-scanners
@@ -164,7 +166,7 @@ jobs:
         run: bash bin/witness-sign-staged.sh staged signed
       - name: check Build's record and the digests, then sign the provenance
         run: |
-          bash bin/with-aws-token.sh sign --check --digests local/witness-build/digests.json \
+          bash bin/with-aws-token.sh sign --digests local/witness-build/digests.json \
             --items local/witness-build/items.json --build-record signed/witness-build/build-collection.json \
             --template .github/policy/release-policy.template.json --out provenance
       - name: put what was checked where the release steps read it

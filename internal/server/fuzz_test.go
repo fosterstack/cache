@@ -8,8 +8,7 @@ import (
 	"testing"
 )
 
-// FuzzHTTPSurface sends an arbitrary method, path and body through the real handler: it must never panic and never answer 5xx.
-// The seed corpus below runs in plain `go test`; `go test -fuzz FuzzHTTPSurface ./internal/server` explores further.
+// FuzzHTTPSurface: no method, path and body may panic the real handler or draw a 5xx from it.
 func FuzzHTTPSurface(f *testing.F) {
 	f.Add("PUT", "/ab/cdef", "hello")
 	f.Add("GET", "/ab/cdef", "")
@@ -20,7 +19,8 @@ func FuzzHTTPSurface(f *testing.F) {
 	f.Add("GET", "/metrics", "")
 	f.Add("POST", "/ab/cdef?x=y", "body")
 	f.Fuzz(func(t *testing.T, method, path, body string) {
-		if !strings.HasPrefix(path, "/") || strings.ContainsAny(path, " \r\n\x00") || strings.ContainsAny(method, " \r\n\x00") || method == "" {
+		const breaks = " \r\n\x00"
+		if !strings.HasPrefix(path, "/") || strings.ContainsAny(path+method, breaks) || method == "" {
 			t.Skip()
 		}
 		h := newTestHandler(t, Credentials{})

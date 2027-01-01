@@ -17,8 +17,6 @@ the release workflow's check. Anything else is refused, naming the key path or t
 """
 import argparse, importlib.util, json, os, re, sys, urllib.parse
 
-import yaml
-
 # the gate's superseded(): the one reading of which statement a later one replaces
 _spec = importlib.util.spec_from_file_location(
     "inspector_gate", os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "bin/inspector-gate.py"))
@@ -89,14 +87,25 @@ def _digests(images):
     return out
 
 
-def _cve(statement):
+def _name(statement):
     return statement["vulnerability"]["name"]
+
+
+def _cve_id(statement):
+    """The CVE both forms name: the vulnerability's name, or the one CVE among its aliases (a Go advisory's name)."""
+    name = _name(statement)
+    if name.startswith("CVE-"):
+        return name
+    cves = {a for a in statement["vulnerability"].get("aliases") or [] if str(a).startswith("CVE-")}
+    if len(cves) != 1:
+        raise ValueError("%s: the statement does not name exactly one CVE, which these forms need" % name)
+    return cves.pop()
 
 
 def _status(statement):
     s = statement.get("status")
     if s not in CSAF_STATUS:
-        raise ValueError("unknown OpenVEX status %r for %s" % (s, _cve(statement)))
+        raise ValueError("unknown OpenVEX status %r for %s" % (s, _name(statement)))
     return s
 
 
@@ -149,12 +158,8 @@ def _build_go_version():
     """The one Go version build/melange.yaml fetches from go.dev."""
     path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "build", "melange.yaml")
     with open(path, encoding="utf-8") as fh:
-        recipe = yaml.safe_load(fh)
-    found = set()
-    for step in recipe["pipeline"]:
-        m = re.fullmatch(GO_URI, str((step.get("with") or {}).get("uri")))
-        if m:
-            found.add(m.group(1))
+        code = "".join(line for line in fh if not line.lstrip().startswith("#"))
+    found = set(re.findall(GO_URI + r"(?![.\w])", code))
     if len(found) != 1:
         raise ValueError("build/melange.yaml names %d Go versions, not one" % len(found))
     return found.pop()
@@ -162,7 +167,7 @@ def _build_go_version():
 
 def _product_digests(prod, statement, digests, meta):
     """(purl, digests) a product of the statement covers, or None when it is not an image of this repository."""
-    cve = _cve(statement)
+    cve = _name(statement)
     pid = _purl_of(prod, cve)
     if not pid.startswith("pkg:oci/"):
         return None
@@ -240,44 +245,23 @@ def _scopes(statement, digests, meta, go):
         if not subs:
             out.append((ds, None))
         for sub in subs:
-            pkg = _subcomponent(sub, _cve(statement), pid, go)
+            pkg = _subcomponent(sub, _name(statement), pid, go)
             if pkg:
                 out.append((ds, pkg))
     return out
 
 
-def _whole_purl(sid):
-    """The purl as one name of hex digits: the gate keeps only a name's last path segment, lowercased, so two purls
-    share a key only when they are the same purl (a Go module path has no case in a purl, its version does)."""
-    s = urllib.parse.unquote(sid).split("?", 1)[0].split("#", 1)[0]
+def _whole_purl(sub):
+    """The whole purl of a subcomponent: two are one package only when they are the same purl (a Go module path has no
+    case in a purl, its version does)."""
+    sid = sub.get("@id")
+    if sid is None:
+        sid = (sub.get("identifiers") or {}).get("purl")
+    s = urllib.parse.unquote(str(sid)).split("?", 1)[0].split("#", 1)[0]
     if s.startswith("pkg:golang/"):
         path, at, version = s.partition("@")
         s = path.lower() + at + version
-    return "pkg:" + s.encode("utf-8", "surrogatepass").hex()
-
-
-def _gate_subcomponent(c):
-    """A subcomponent known only by identifiers.purl is the package that purl names; its id is its whole purl."""
-    if not isinstance(c, dict):
-        return c
-    sid = c.get("@id")
-    if sid is None and isinstance((c.get("identifiers") or {}).get("purl"), str):
-        sid = c["identifiers"]["purl"]
-    if not isinstance(sid, str):
-        return c
-    return dict(c, **{"@id": _whole_purl(sid)})
-
-
-def _gate_statement(st):
-    """The statement as the gate's superseded() compares it: every subcomponent under its whole purl."""
-    if not isinstance(st, dict):
-        return st
-    products = []
-    for p in st.get("products") or []:
-        if isinstance(p, dict):
-            p = dict(p, subcomponents=[_gate_subcomponent(c) for c in p.get("subcomponents") or []])
-        products.append(p)
-    return dict(st, products=products)
+    return s
 
 
 def _live(vex):
@@ -285,7 +269,7 @@ def _live(vex):
     contradicts nor makes a rule. A later statement replaces an earlier one only for the same package: the whole purl
     must match, not only its last path segment."""
     statements = vex["statements"]
-    dead = _gate.superseded([_gate_statement(st) for st in statements])
+    dead = _gate.superseded(statements, _whole_purl)
     live = []
     for si, st in enumerate(statements):
         prods = [p for pi, p in enumerate(st.get("products") or []) if (si, pi) not in dead]
@@ -301,7 +285,7 @@ def _check_conflicts(statements, scopes):
     for st, scope in zip(statements, scopes):
         for ds, pkg in scope:
             for d in ds:
-                by.setdefault((_cve(st), d), []).append((_status(st) in SUPPRESSIBLE, pkg))
+                by.setdefault((_cve_id(st), d), []).append((_status(st) in SUPPRESSIBLE, pkg))
 
     def overlap(p, q):                                    # no version = every version of that package
         return p is None or q is None or (p[0] == q[0] and (not p[1] or not q[1] or p[1] == q[1]))
@@ -320,10 +304,10 @@ def inspector(statements, scopes, version):
     for st, scope in zip(statements, scopes):
         if _status(st) not in SUPPRESSIBLE:
             continue
-        cve = _cve(st)
         for ds, pkg in scope:
             if not ds or pkg is None:                    # Inspector cannot narrow a rule to an unnamed package
                 continue
+            cve = _cve_id(st)
             crit = {"vulnerabilityId": [{"comparison": "EQUALS", "value": cve}],
                     "ecrImageHash": [{"comparison": "EQUALS", "value": d} for d in ds]}
             p = {"name": {"comparison": "EQUALS", "value": pkg[0]}}
@@ -378,12 +362,13 @@ def _csaf_ids(scope, pid, components, relationships):
 
 
 def _csaf_vulnerability(st, these):
-    v = {"cve": _cve(st), "product_status": {CSAF_STATUS[_status(st)]: these}}
+    cve = _cve_id(st)
+    v = {"cve": cve, "product_status": {CSAF_STATUS[_status(st)]: these}}
     if st["status"] == "not_affected" and st.get("justification"):
         v["flags"] = [{"label": st["justification"], "product_ids": list(these)}]
     note = st.get("impact_statement") or st.get("action_statement")
     if note:                                           # Google's loader reads the title too
-        v["notes"] = [{"category": "description", "title": "%s: %s" % (_cve(st), st["status"]), "text": note}]
+        v["notes"] = [{"category": "description", "title": "%s: %s" % (cve, st["status"]), "text": note}]
     if st["status"] == "affected" and st.get("action_statement"):
         v["remediations"] = [
             {"category": "none_available", "details": st["action_statement"], "product_ids": list(these)}]
@@ -436,7 +421,7 @@ def main(argv=None):
         forms = [(base + ".inspector-filters.json",
                   json.dumps(inspector(vex["statements"], scopes, a.version), indent=1)),
                  (base + ".csaf.json", json.dumps(csaf(vex, scopes, found, a.version), indent=1))]
-    except (OSError, ValueError, yaml.YAMLError) as e:
+    except (OSError, ValueError) as e:
         print("vex-forms: refused, nothing written: %s" % e, file=sys.stderr)
         return 1
     for path, text in forms:

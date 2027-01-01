@@ -18,13 +18,9 @@ import (
 // Status is the read-only view of the running server, served as JSON at
 // /statusz and rendered as HTML for browsers.
 //
-// Deliberately read-only, and deliberately not an admin UI (punch list
-// #8b/#8d). Configuration is flags and environment on purpose: the running
-// server always matches the deployment manifest in git, so there is no
-// drift to reconcile and no mutable surface for whoever finds the port.
-// The server cannot be reconfigured at runtime by anyone, including us.
-// There is no settings editor and no purge button; purging is documented
-// as wiping the volume and restarting, which is declarative and auditable.
+// It is read-only and not an admin UI: configuration is flags and environment, so the running
+// server matches its deployment manifest and whoever finds the port can change nothing. Purging is
+// wiping the volume and restarting.
 type Status struct {
 	Version        string  `json:"version"`
 	Revision       string  `json:"revision,omitempty"`
@@ -73,11 +69,11 @@ func TLSKeyExchange(postQuantumOnly bool) string {
 	return "default"
 }
 
-func (s *statusSource) snapshot() Status {
+func (s *statusSource) identity() Status {
 	bi := buildinfo.Read()
 	up := time.Since(s.started)
 
-	st := Status{
+	return Status{
 		Version:        bi.Version,
 		Revision:       bi.Revision,
 		Modified:       bi.Modified,
@@ -86,9 +82,13 @@ func (s *statusSource) snapshot() Status {
 		TLSKeyExchange: TLSKeyExchange(s.cfg.PostQuantumOnly),
 		UptimeSeconds:  up.Seconds(),
 		Uptime:         up.Round(time.Second).String(),
-		MaxBytes:       s.cfg.MaxBytes,
-		AuthEnabled:    s.cfg.Auth.enabled(),
 	}
+}
+
+func (s *statusSource) snapshot() Status {
+	st := s.identity()
+	st.MaxBytes = s.cfg.MaxBytes
+	st.AuthEnabled = s.cfg.Auth.enabled()
 
 	st.PutErrors = map[string]float64{}
 	for _, r := range metrics.PutErrorReasons {
@@ -98,14 +98,7 @@ func (s *statusSource) snapshot() Status {
 		smp := s.cfg.Sampler.Get()
 		st.StoreWritable, st.StoreFreeBytes = smp.Writable, smp.FreeBytes
 	}
-	if s.cfg.Cache != nil {
-		if total, err := s.cfg.Cache.TotalSize(); err == nil {
-			st.StoreBytes = total
-		}
-		if n, err := s.cfg.Cache.EntryCount(); err == nil {
-			st.StoreEntries = n
-		}
-	}
+	st.StoreBytes, st.StoreEntries = s.totals.read()
 	if m := s.cfg.Metrics; m != nil {
 		st.CacheHits = counterValue(m.CacheHitsTotal)
 		st.CacheMisses = counterValue(m.CacheMissTotal)
@@ -124,6 +117,7 @@ func (s *statusSource) snapshot() Status {
 type statusSource struct {
 	cfg     Config
 	started time.Time
+	totals  storeTotals
 }
 
 // wantsHTML reports whether the caller looks like a browser. curl and
@@ -147,15 +141,10 @@ func (s *statusSource) handleStatus(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// handleRoot answers a plain browser GET of "/". Before this existed the
-// root returned 400 "invalid key" — the cache handler treats the path as
-// the key and an empty key is invalid — so anyone who pasted the server
-// address into a browser got an error page for a server that was working
-// perfectly. Cache traffic is unaffected: Gradle and Maven always request
-// a non-empty key.
+// handleRoot serves a browser's GET of "/", which the cache handler would refuse as an empty key.
 func (s *statusSource) handleRoot(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	if err := landingTmpl.Execute(w, s.snapshot().view()); err != nil {
+	if err := landingTmpl.Execute(w, s.identity()); err != nil {
 		s.cfg.Log.Error("server: landing template", "error", loggableErr(err))
 	}
 }
@@ -219,14 +208,17 @@ var statusTmpl = template.Must(template.New("status").Parse(pageHead + `
 <table>
   <tr><th>Version</th><td>{{.Version}}{{if .Modified}} <span class="warn">(modified tree)</span>{{end}}</td></tr>
   {{if .Revision}}<tr><th>Commit</th><td class="mono">{{.Revision}}</td></tr>{{end}}
-  <tr><th>FIPS 140-3</th><td>{{if .FIPS140}}<span class="ok">{{.FIPS140Note}}</span>{{else}}{{.FIPS140Note}}{{end}}</td></tr>
+  <tr><th>FIPS 140-3</th><td>{{if .FIPS140}}<span class="ok">{{.FIPS140Note}}</span>{{else}}{{
+    .FIPS140Note}}{{end}}</td></tr>
   <tr><th>TLS key exchange</th><td>{{.TLSKeyExchange}}</td></tr>
   <tr><th>Uptime</th><td>{{.Uptime}}</td></tr>
   <tr><th>Cache size</th><td>{{.StoreHuman}} of {{.MaxHuman}}{{if .UsedPct}} ({{.UsedPct}}){{end}}</td></tr>
   <tr><th>Entries</th><td>{{.StoreEntries}}</td></tr>
-  <tr><th>Data directory</th><td>{{if .StoreWritable}}writable{{else}}<span class="warn">NOT writable</span>{{end}}, {{.FreeHuman}} free</td></tr>
+  <tr><th>Data directory</th><td>{{if .StoreWritable}}writable{{else}}<span class="warn">NOT writable</span>{{end}}, {{
+    .FreeHuman}} free</td></tr>
   <tr><th>PUT errors</th><td>{{range $r, $n := .PutErrors}}{{$r}} {{printf "%.0f" $n}}; {{end}}</td></tr>
-  <tr><th>Hits / misses</th><td>{{printf "%.0f" .CacheHits}} / {{printf "%.0f" .CacheMisses}} ({{.HitPct}} hit rate)</td></tr>
+  <tr><th>Hits / misses</th><td>{{printf "%.0f" .CacheHits}} / {{printf "%.0f" .CacheMisses}} ({{
+    .HitPct}} hit rate)</td></tr>
   <tr><th>Evicted</th><td>{{printf "%.0f" .Evicted}}</td></tr>
   <tr><th>Auth</th><td>{{if .AuthEnabled}}enabled{{else}}disabled{{end}}</td></tr>
 </table>
@@ -242,7 +234,8 @@ var landingTmpl = template.Must(template.New("landing").Parse(pageHead + `
 point your build at this address; there is nothing to click here.</p>
 <table>
   <tr><th>Version</th><td>{{.Version}}</td></tr>
-  <tr><th>FIPS 140-3</th><td>{{if .FIPS140}}<span class="ok">{{.FIPS140Note}}</span>{{else}}{{.FIPS140Note}}{{end}}</td></tr>
+  <tr><th>FIPS 140-3</th><td>{{if .FIPS140}}<span class="ok">{{.FIPS140Note}}</span>{{else}}{{
+    .FIPS140Note}}{{end}}</td></tr>
   <tr><th>TLS key exchange</th><td>{{.TLSKeyExchange}}</td></tr>
   <tr><th>Uptime</th><td>{{.Uptime}}</td></tr>
 </table>

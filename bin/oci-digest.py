@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""What bin/assemble-image.sh asks of the image tools: read the apko image tar as an OCI layout and print or write
+"""What bin/assemble-image.sh asks of the image tools: read the apko image tar as an OCI layout and write
 its digests, and judge the inputs the build trusts (key and index records, the apko config, the roots).
 
 The image digest a customer pulls is the digest of the OCI INDEX, not of the tar. Every blob read must hash to its
@@ -90,11 +90,6 @@ def sha256_hex(digest, what):
     return digest[7:]
 
 
-def standard_hex(name):
-    """the hex of a blob member of a standard layout, blobs/sha256/<hex>, else None"""
-    return name[13:] if name.startswith("blobs/sha256/") and is_hex64(name[13:]) else None
-
-
 def apko_hex(name):
     """the hex of a blob member of the tar apko writes, [sha256:]<hex>[.tar.gz], else None.
     matches: sha256:<64 hex>.tar.gz; refuses: <63 hex> or <64 hex>.tar"""
@@ -102,70 +97,73 @@ def apko_hex(name):
     return hexd if is_hex64(hexd) else None
 
 
-def check_blob(members, name, hexd, desc, what):
-    """the blob NAME that the descriptor DESC names: in the tar, hashing to its name, of the size DESC says"""
+def check_blob(members, name, desc, what):
+    """the blob NAME that the descriptor DESC names: in the tar, of the size DESC says"""
     if name not in members:
         fail("%s is missing from the layout (%s)" % (name, what))
-    if hashlib.sha256(members[name]).hexdigest() != hexd:
-        fail("%s does not hash to its name (%s)" % (name, what))
     if desc.get("size") != len(members[name]):
         fail("the descriptor of %s (%s) says size %r but the blob holds %d bytes"
              % (name, what, desc.get("size"), len(members[name])))
 
 
-def manifest_lines(members, mans, layout):
+def manifest_lines(members, mans):
     """one '<arch> sha256:<hex>' line per manifest, each manifest blob and its config checked"""
     lines = []
     for m in mans:
         hexd = sha256_hex(m["digest"], "a per-architecture manifest")
-        name = ("sha256:" if layout == "apko" else "blobs/sha256/") + hexd
-        check_blob(members, name, hexd, m, "a per-architecture manifest")
-        check_manifest_blob(members, members[name], layout, name, m["platform"]["architecture"])
+        name = "sha256:" + hexd
+        check_blob(members, name, m, "a per-architecture manifest")
+        check_manifest_blob(members, members[name], name, m["platform"]["architecture"])
         lines.append("%s %s" % (m["platform"]["architecture"], m["digest"]))
     return lines
 
 
-def check_manifest_blob(members, raw, layout, what, platform_arch=None):
-    """the manifest's config and layer blobs, where the tar carries them, must hash to their names; a config blob
-    must be present"""
+def check_manifest_blob(members, raw, what, platform_arch):
+    """the manifest's own fields, its config blob and its layer blobs; a config blob must be present"""
     try:
         man = json.loads(raw)
     except ValueError:
         fail("%s is not JSON" % what)
-    cfg = man.get("config") if isinstance(man, dict) else None
-    cdig = need(cfg, "digest", what + " config")
-    hexd = sha256_hex(cdig, what + " config")
-    if cfg.get("mediaType") != CONFIG_MT:
-        fail("the config descriptor of %s has the media type %r, not %s" % (what, cfg.get("mediaType"), CONFIG_MT))
-    cname = ("sha256:" + hexd) if layout == "apko" else ("blobs/sha256/" + hexd)
-    check_blob(members, cname, hexd, cfg, "the config blob of " + what)
-    try:
-        conf = json.loads(members[cname])
-        cfg_arch, cfg_os = conf.get("architecture"), conf.get("os")
-    except (ValueError, AttributeError):
-        fail("the config blob %s of %s is not JSON" % (cname, what))
-    if platform_arch is not None and cfg_arch != platform_arch:
-        fail(
-            "the config of %s says architecture %r but the index lists the manifest as %r "
-            "(the config must name its architecture)" % (what, cfg_arch, platform_arch))
-    if cfg_os != "linux":
-        fail("the config of %s says os %r, not linux" % (what, cfg_os))
+    check_config_blob(members, man, what, platform_arch)
     if man.get("schemaVersion") != 2:
         fail("the manifest blob of %s has schemaVersion %r, not 2" % (what, man.get("schemaVersion")))
     if man.get("mediaType", MANIFEST_MT) != MANIFEST_MT:
         fail("the manifest blob of %s has the media type %r, not %s (its own media type must agree with its index "
              "entry)" % (what, man.get("mediaType"), MANIFEST_MT))
+    check_layers(members, man, what)
+
+
+def check_config_blob(members, man, what, platform_arch):
+    cfg = man.get("config") if isinstance(man, dict) else None
+    cdig = need(cfg, "digest", what + " config")
+    hexd = sha256_hex(cdig, what + " config")
+    if cfg.get("mediaType") != CONFIG_MT:
+        fail("the config descriptor of %s has the media type %r, not %s" % (what, cfg.get("mediaType"), CONFIG_MT))
+    cname = "sha256:" + hexd
+    check_blob(members, cname, cfg, "the config blob of " + what)
+    try:
+        conf = json.loads(members[cname])
+        cfg_arch, cfg_os = conf.get("architecture"), conf.get("os")
+    except (ValueError, AttributeError):
+        fail("the config blob %s of %s is not JSON" % (cname, what))
+    if cfg_arch != platform_arch:
+        fail(
+            "the config of %s says architecture %r but the index lists the manifest as %r "
+            "(the config must name its architecture)" % (what, cfg_arch, platform_arch))
+    if cfg_os != "linux":
+        fail("the config of %s says os %r, not linux" % (what, cfg_os))
+
+
+def check_layers(members, man, what):
     layers = man.get("layers")   # an empty list is allowed (valid OCI); a missing or non-list value is not
     if not isinstance(layers, list):
         fail("the layers of %s are missing or not a list (a malformed manifest)" % what)
     for layer in layers:
         lhex = sha256_hex(need(layer, "digest", what + " layer"), what + " layer")
-        names = ("sha256:" + lhex, lhex + ".tar.gz", lhex) if layout == "apko" else ("blobs/sha256/" + lhex,)
+        names = ("sha256:" + lhex, lhex + ".tar.gz", lhex)
         found = [n for n in names if n in members]
         if not found:
             fail("the layer blob %s of %s is missing from the tar" % (lhex, what))
-        if hashlib.sha256(members[found[0]]).hexdigest() != lhex:
-            fail("the layer blob %s of %s does not hash to its name" % (found[0], what))
         if layer.get("mediaType") not in LAYER_MTS:
             fail("the layer descriptor %s of %s has the media type %r, not an OCI layer type"
                  % (lhex, what, layer.get("mediaType")))
@@ -186,34 +184,7 @@ def apko_layout(members, path):
     if top.get("mediaType") != INDEX_MT:
         fail("index.json in %s has the media type %r, not %s" % (path, top.get("mediaType"), INDEX_MT))
     check_manifests(mans, "index.json")
-    return ["index sha256:" + hashlib.sha256(raw).hexdigest()] + manifest_lines(members, mans, "apko")
-
-
-def standard_layout(members, path):
-    try:
-        top = json.loads(members["index.json"])
-        entries = top["manifests"]
-    except (ValueError, KeyError, TypeError):
-        fail("index.json must name exactly one index blob")
-    if not isinstance(entries, list) or len(entries) != 1 or not isinstance(entries[0], dict):
-        fail("index.json must name exactly one index blob")
-    idx_digest = need(entries[0], "digest", "the index entry in index.json")
-    if entries[0].get("mediaType") != INDEX_MT:
-        fail("the index entry in index.json has the media type %r, not %s" % (entries[0].get("mediaType"), INDEX_MT))
-    hexd = sha256_hex(idx_digest, "the index")
-    name = "blobs/sha256/" + hexd
-    check_blob(members, name, hexd, entries[0], "the index")
-    try:
-        idx = json.loads(members[name])
-        mans = idx["manifests"]
-    except (ValueError, KeyError, TypeError):
-        fail("the index blob %s is not an OCI index" % idx_digest)
-    if idx.get("schemaVersion") != 2 or top.get("schemaVersion") != 2:
-        fail("index.json or the index blob %s has a schemaVersion other than 2" % idx_digest)
-    if idx.get("mediaType") != INDEX_MT:
-        fail("the index blob %s has the media type %r, not %s" % (idx_digest, idx.get("mediaType"), INDEX_MT))
-    check_manifests(mans, "the index blob")
-    return ["index " + idx_digest] + manifest_lines(members, mans, "standard")
+    return ["index sha256:" + hashlib.sha256(raw).hexdigest()] + manifest_lines(members, mans)
 
 
 def record_line(line, names):
@@ -362,30 +333,23 @@ def has_hidden_dots(path):
     return "/./" in parts or "/../" in parts
 
 
-def write_layout(members, standard, dest):
-    """write the image as an OCI layout DIRECTORY: oci-layout, index.json, blobs/sha256/<hex> and nothing else, every
-    blob hashing to its name, regular files with mode 0644 in directories 0755, written in sorted order (the same
-    image gives the same bytes and the same listing). A standard layout is copied as it is; the tar real apko writes
-    (blobs named sha256:<hex>, index.json the multi-architecture index itself, no oci-layout) gets a canonical
-    oci-layout and a one-descriptor index.json naming the index blob (the sha256 of apko's index.json)."""
+def write_layout(members, dest):
+    """write the image as an OCI layout DIRECTORY: oci-layout, index.json, blobs/sha256/<hex> and nothing else, from
+    members read_digests has checked; regular files with mode 0644 in directories 0755, written in sorted order (the
+    same image gives the same bytes and the same listing). The tar real apko writes (blobs named sha256:<hex>,
+    index.json the multi-architecture index itself, no oci-layout) gets a canonical oci-layout and a one-descriptor
+    index.json naming the index blob (the sha256 of apko's index.json)."""
     blobs = {}
     for name in sorted(members):
-        hexd = (standard_hex if standard else apko_hex)(name)
+        hexd = apko_hex(name)
         if hexd:
-            if hashlib.sha256(members[name]).hexdigest() != hexd:
-                fail("%s does not hash to its name (not written)" % name)
             blobs[hexd] = members[name]
-    files = {}
-    if standard:
-        files["oci-layout"] = members["oci-layout"]
-        files["index.json"] = members["index.json"]
-    else:
-        raw = members["index.json"]
-        h = hashlib.sha256(raw).hexdigest()
-        blobs[h] = raw
-        files["oci-layout"] = b'{"imageLayoutVersion":"1.0.0"}'
-        index = {"schemaVersion": 2, "manifests": [{"mediaType": INDEX_MT, "digest": "sha256:" + h, "size": len(raw)}]}
-        files["index.json"] = json.dumps(index, sort_keys=True, separators=(",", ":")).encode()
+    raw = members["index.json"]
+    h = hashlib.sha256(raw).hexdigest()
+    blobs[h] = raw
+    index = {"schemaVersion": 2, "manifests": [{"mediaType": INDEX_MT, "digest": "sha256:" + h, "size": len(raw)}]}
+    files = {"oci-layout": b'{"imageLayoutVersion":"1.0.0"}',
+             "index.json": json.dumps(index, sort_keys=True, separators=(",", ":")).encode()}
     if os.path.lexists(dest) and (os.path.islink(dest) or not os.path.isdir(dest) or os.listdir(dest)):
         fail("%s exists and is not an empty directory (the layout is written into a fresh directory)" % dest)
     os.makedirs(os.path.join(dest, "blobs", "sha256"), exist_ok=True)
@@ -404,7 +368,7 @@ def _put(path, data):
 
 
 def read_digests(path):
-    """the validated digest lines of the tar NAME, the member map and whether the layout is the standard one"""
+    """the validated digest lines of the tar NAME and the member map"""
     try:
         with tarfile.open(path) as t:
             members = read_members(t)
@@ -413,81 +377,17 @@ def read_digests(path):
     if "index.json" not in members:
         fail("%s has no index.json" % path)
     for name in sorted(members):   # a blob nothing refers to is still a blob: every one must hash to its name
-        if name.startswith("blobs/") and standard_hex(name) is None:
-            fail("%s: %s is in the blob namespace but is not blobs/sha256/<64 lowercase hex digits>" % (path, name))
         if name.startswith("sha256:") and not is_hex64(name[7:]):
             fail("%s: %s is named like a blob but is not sha256:<64 lowercase hex digits>" % (path, name))
-        hexd = standard_hex(name) or apko_hex(name)
+        hexd = apko_hex(name)
         if hexd and hashlib.sha256(members[name]).hexdigest() != hexd:
             fail("%s: %s does not hash to its name" % (path, name))
-    if "oci-layout" in members:
-        try:
-            lay = json.loads(members["oci-layout"])
-        except ValueError:
-            lay = None
-        if lay != {"imageLayoutVersion": "1.0.0"}:
-            fail("%s: oci-layout is not exactly {\"imageLayoutVersion\": \"1.0.0\"}" % path)
-        return standard_layout(members, path), members, True
-    return apko_layout(members, path), members, False
-
-
-def check_config(path):
-    """the apko config is read as a CLOSED line grammar, so no YAML decoding can differ from the text this check
-    reads: blank lines, comments, 'key:', 'key: plain-scalar', '- plain-scalar' and '- key: plain-scalar', where a
-    plain scalar is [A-Za-z0-9_./@=+-]+ (no quote, backslash, bracket, brace, block-scalar indicator, anchor or
-    tag). Anything else is refused (fail closed). Within that grammar: no '://' anywhere, no key that names a
-    repository other than 'repositories', and exactly one such list holding exactly /work/archive and
-    /work/melange-repo. Exit 2 on any refusal."""
-    try:
-        text = open(path, newline="").read()
-    except OSError as e:
-        print(ASSEMBLER + ": cannot read the config %s: %s" % (path, e), file=sys.stderr)
-        sys.exit(2)
-
-    def refuse(msg):
-        print(ASSEMBLER + ": the config %s %s; packages come only from the archive and the local melange repository"
-              % (path, msg), file=sys.stderr)
-        sys.exit(2)
-    # pure printable ASCII and LF: YAML also breaks lines at U+0085, U+2028 and U+2029, tabs and CR are not plain
-    # (this search matches "name:<tab>x" and refuses "name: x")
-    if re.search(r"[^\x20-\x7e\n]", text):
-        refuse("holds a character outside printable ASCII and newline (a tab, a carriage return or a Unicode line "
-               "break is not part of the plain grammar)")
-    # the six line forms below match "- /work/archive", "name: x" and "# a comment", and refuse "name: 'x'" and
-    # "my key: x" (a quote, a space in a key)
-    PLAIN = r"[A-Za-z0-9_./@=+-]+"
-    KEY = r"[A-Za-z0-9_.-]+"   # a dot too: the label names
-    forms = (r"\s*", r"\s*#.*", r"\s*%s:\s*" % KEY, r"\s*%s:\s+%s\s*" % (KEY, PLAIN), r"\s*- %s\s*" % PLAIN,
-             r"\s*- %s:\s+%s\s*" % (KEY, PLAIN))
-    repos, in_block, indent, blocks = [], False, None, 0
-    for n, ln in enumerate(text.split("\n"), 1):
-        if "://" in ln and not re.match(r"\s*#", ln):
-            refuse("line %d names a live repository or address" % n)
-        if not any(re.fullmatch(f, ln) for f in forms):
-            refuse("line %d is outside the closed plain grammar (no quoting, escapes, brackets, block scalars or "
-                   "other YAML constructs): %r" % (n, ln.strip()[:60]))
-        if re.match(r"\s*#", ln) or not ln.strip():
-            continue
-        km = re.match(r"\s*(?:- )?(%s):" % KEY, ln)
-        if km and "repositor" in km.group(1).lower() and km.group(1) != "repositories":
-            refuse("line %d has a repository-like key other than 'repositories'" % n)
-        m = re.match(r"^(\s*)repositories:\s*$", ln)
-        if m:
-            blocks += 1
-            in_block, indent = True, len(m.group(1))
-            continue
-        if in_block:
-            if len(ln) - len(ln.lstrip()) <= indent and not ln.lstrip().startswith("- "):
-                in_block = False
-            else:
-                repos.append(ln.strip())
-    if blocks != 1 or repos != ["- /work/archive", "- /work/melange-repo"]:
-        refuse("does not list exactly one repositories block of /work/archive and /work/melange-repo")
+    return apko_layout(members, path), members
 
 
 # ---- the decisions of the image assembler ----------------------------------------------------------------------------
 
-ROOT_NAMES = ("--archive", "--melange-repo", "--keyring-dir", "--out", "--render-dir")
+ROOT_NAMES = ("--archive", "--melange-repo", "--keyring-dir", "--out")
 ARCH_NAMES = ("x86_64", "aarch64")
 KEY_FILES = ("wolfi-signing.rsa.pub", "assembly.rsa.pub")
 
@@ -499,15 +399,12 @@ class Refused(Exception):
 
 
 def check_roots(*values):
-    """The five path arguments, one after the other: plain printable ASCII, not empty (the render directory may be), no
-    hidden dots, no symlink."""
+    """The four path arguments, one after the other: plain printable ASCII, not empty, no hidden dots, no symlink."""
     for name, value in zip(ROOT_NAMES, values):
         if re.search(r"[^\x20-\x7e]", value):   # matches "a\nb" (a newline); refuses "a b" (printable ASCII)
             raise Refused("%s holds a control character or a byte outside printable ASCII (a newline, a C1 control or "
                 "any byte >= 0x80); "
                           "refusing, the path arguments are plain ASCII text" % name)
-        if name == "--render-dir" and not value:
-            continue   # no render directory given: a private temporary one is used
         if not value:
             raise Refused("%s is empty; refusing (an empty value would silently mean the current directory)" % name)
         path = value
@@ -545,27 +442,6 @@ def check_melrepo(melrepo, pkg, apkver):
             raise Refused("the melange repository %s has no %s/APKINDEX.tar.gz" % (melrepo, arch))
 
 
-def prepare_render(render, tmp):
-    """The directory the config is rendered in: the given one (made if it is not there) or a private one under TMP."""
-    if not render:
-        render = tmp + "/render"
-        os.makedirs(render, exist_ok=True)
-        return render
-    if os.path.islink(render):
-        raise Refused("--render-dir %s is a symlink; refusing (render files would be written through it)" % render)
-    if not os.path.isdir(render):
-        os.makedirs(render, exist_ok=True)
-        return os.path.abspath(render)   # the sealed calls change directory: the path must not depend on where we are
-    try:
-        empty = not os.listdir(render)
-    except OSError:
-        empty = False   # a directory that cannot be listed is not empty
-    if not empty:
-        raise Refused("--render-dir %s is not empty or cannot be listed; refusing (a planted file would be used or "
-            "written through)" % render)
-    return render
-
-
 def check_out(out, variant):
     """--out may hold the OTHER variant's result; this variant's own names must not exist."""
     if os.path.exists(out) and not os.path.isdir(out):
@@ -599,39 +475,11 @@ def apko_verdict(kind, rc, probe):
         "the seal first" % probe, 1)
 
 
-VICTIM_CHARS = set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._+-")
-
-
-def base_lock_victim(lock, script):
-    """The first package of the base lock by name and architecture. Its name and version become a path, so only plain
-    characters are accepted."""
-    try:
-        packages = json.load(open(lock))["contents"]["packages"]
-        first = min(packages, key=lambda p: (p["name"], p["architecture"]))
-    except (OSError, ValueError, KeyError, TypeError):
-        print("%s: %s is not a lock whose contents.packages name each package and its architecture" % (script, lock),
-              file=sys.stderr)
-        sys.exit(2)
-    if first["architecture"] not in ("x86_64", "aarch64"):
-        print("%s: the base lock's first package has the architecture %r, not x86_64 or aarch64" %
-              (script, first["architecture"]), file=sys.stderr)
-        sys.exit(2)
-    for field in ("name", "version"):
-        value = first.get(field)
-        plain = isinstance(value, str) and not set(value) - VICTIM_CHARS
-        if not plain or value in ("", ".") or value.startswith("-") or ".." in value:
-            print("%s: the base lock's first package has the %s %r; only letters, digits and ._+- are accepted"
-                  % (script, field, value), file=sys.stderr)
-            sys.exit(2)
-    return "%s/%s-%s.apk" % (first["architecture"], first["name"], first["version"])
-
-
 # name -> (function, fewest words, most words); the answer a function returns is printed
 DECISIONS = {
-    "check-roots": (check_roots, 5, 5),
+    "check-roots": (check_roots, 4, 4),
     "check-inputs": (check_inputs, 5, 5),
     "check-melrepo": (check_melrepo, 3, 3),
-    "prepare-render": (prepare_render, 2, 2),
     "check-out": (check_out, 2, 2),
     "apko-verdict": (apko_verdict, 3, 3),
 }
@@ -666,8 +514,8 @@ def main():
         for side in (a[3], a[4]):
             if os.path.realpath(side).startswith(os.path.realpath(a[2]) + os.sep):
                 fail("%s is inside the layout directory %s (it would be mixed into the image)" % (side, a[2]))
-        lines, members, standard = read_digests(a[1])
-        write_layout(members, standard, a[2])
+        lines, members = read_digests(a[1])
+        write_layout(members, a[2])
         with open(a[3], "w") as fh:
             fh.write("".join(l.split(" ", 1)[1] + "\n" for l in lines if l.startswith("index ")))
         with open(a[4], "w") as fh:
@@ -676,21 +524,15 @@ def main():
         make_view(a[1], a[2], a[3])
     elif len(a) == 6 and a[0] == "render-config":
         render_config(*a[1:])
-    elif len(a) == 2 and a[0] == "check-config":
-        check_config(a[1])
     elif len(a) == 3 and a[0] == "check-keys":
         check_keys(a[1], a[2])
     elif len(a) == 3 and a[0] == "check-index":
         for arch, path in sorted(check_index(a[1], a[2]).items()):
             print("%s\t%s" % (arch, path))
-    elif len(a) == 3 and a[0] == "base-lock-victim":
-        print(base_lock_victim(a[1], a[2]))
-    elif len(a) == 1:
-        print("\n".join(read_digests(a[0])[0]))
     else:
-        print("usage: oci-digest.py TAR | unpack TAR DIR DIGEST MANIFESTS | make-view REC ARCHIVE VIEW | "
+        print("usage: oci-digest.py unpack TAR DIR DIGEST MANIFESTS | make-view REC ARCHIVE VIEW | "
               "render-config CONFIG OUT VERSION LABELVERSION REVISION | check-keys REC DIR | check-index REC ARCHIVE "
-              "| base-lock-victim LOCK SCRIPT | " + " | ".join(sorted(DECISIONS)) + " ...", file=sys.stderr)
+              "| " + " | ".join(sorted(DECISIONS)) + " ...", file=sys.stderr)
         sys.exit(2)
 
 

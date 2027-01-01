@@ -1,32 +1,4 @@
 #!/usr/bin/env python3
-# Extracted, testable core of the daily image rescan (.github/workflows/
-# main-candidate-rescan.yml's rescan job, merged from daily-rescan.yml): the platform-child enumeration validation, the
-# per-child merge/normalization of scanner findings, and the exit-code
-# classification that decides the durable statement's verdict.
-#
-# It lives in bin/ (not inline in the workflow) so the merge/classify/
-# enumerate logic can be exercised by bin/rescan-statement-test.sh against
-# real CLI-shaped fixtures on every PR, instead of only by an external
-# probe. Pure python3 + json — no PyYAML, no network, no gh, no scanners —
-# so it runs identically in CI and locally.
-#
-# Audit defects this encodes the fix for:
-#
-#   B04e  Completeness is classified from each scanner's OWN exit-code
-#         contract, INDEPENDENTLY of whether the JSON parsed. A child that
-#         exits with an operational-failure code (any nonzero that is not
-#         the scanner's configured finding code) makes the run
-#         incomplete (verdict=error) even when its JSON is well-shaped and
-#         even when another child legitimately found a CVE — the finding is
-#         still notified, and the run still fails.
-#
-#   B04f  EVERY expected image descriptor in a multi-platform index must
-#         carry a usable `.platform.os`/`.platform.architecture` (not null,
-#         empty, or "unknown"). A descriptor without one is only tolerated
-#         when it is EXPLICITLY a non-image attestation/referrer descriptor
-#         (Docker `vnd.docker.reference.type` attestation annotation, an OCI
-#         `artifactType`, or a cosign/in-toto/sbom mediaType). A plain image
-#         descriptor missing its platform FAILS the job.
 import argparse
 import hashlib
 import importlib.util
@@ -36,8 +8,9 @@ import re
 import sys
 import urllib.parse
 
-# The VEX matcher is the one the PR gate uses (bin/inspector-gate.py): one definition of "this statement covers this finding".
-_spec = importlib.util.spec_from_file_location("inspector_gate", os.path.join(os.path.dirname(os.path.abspath(__file__)), "inspector-gate.py"))
+# The VEX matcher is the PR gate's (bin/inspector-gate.py): one definition of "this statement covers this finding".
+_spec = importlib.util.spec_from_file_location(
+    "inspector_gate", os.path.join(os.path.dirname(os.path.abspath(__file__)), "inspector-gate.py"))
 _gate = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(_gate)
 
@@ -80,8 +53,8 @@ def vex_class(scanner):
 def cmd_classify(args):
     c = vex_class(args.scanner)
     if c is None:
-        err("scanner %r is neither marked as reading the VEX natively (NATIVE_VEX) nor covered by the pipeline filter (PIPELINE_FILTERED); "
-            "a scanner must not bypass the VEX by omission" % args.scanner)
+        err("scanner %r is neither marked as reading the VEX natively (NATIVE_VEX) nor covered by the pipeline filter "
+            "(PIPELINE_FILTERED); a scanner must not bypass the VEX by omission" % args.scanner)
         return 2
     print(c)
     return 0
@@ -89,43 +62,39 @@ def cmd_classify(args):
 
 def cmd_find_issue(args):
     """The number of the open issue (a pull request is not one) of this repository that carries the label and has
-    exactly this title or the same title with the prefix in front, or nothing. EVERY page is read
-    (`gh api --paginate`, 100 per page): a single default page of 30 would miss a tracking issue on a later page and open a duplicate every day. Any failure to
-    read the list is an error (exit 1), never "no issue"."""
+    exactly this title or the same title with the prefix in front, or nothing. EVERY page is read (`gh api --paginate`,
+    100 per page): a single default page of 30 would miss a tracking issue on a later page and open a duplicate every
+    day. Any failure to read the list is an error (exit 1), never "no issue"."""
     import subprocess
     repo = args.repo or os.environ.get("GITHUB_REPOSITORY", "")
     if not repo:
         err("find-issue: no repository (--repo or GITHUB_REPOSITORY)")
         return 2
     url = "repos/%s/issues?state=open&labels=%s&per_page=100" % (repo, urllib.parse.quote(args.label))
-    r = subprocess.run(["gh", "api", "--paginate", url], capture_output=True, text=True)
+    r = subprocess.run(["gh", "api", "--paginate", "--slurp", url], capture_output=True, text=True)
     if r.returncode != 0:
-        err("find-issue: could not list the open issues (gh api failed: %s); refusing to guess that none exists" % r.stderr.strip()[:200])
+        err("find-issue: could not list the open issues (gh api failed: %s); refusing to guess that none exists"
+            % r.stderr.strip()[:200])
         return 1
-    dec, pos, text, found, pages = json.JSONDecoder(), 0, r.stdout, None, 0
-    while True:
-        while pos < len(text) and text[pos].isspace():
-            pos += 1
-        if pos >= len(text):
-            break
-        try:
-            page, pos = dec.raw_decode(text, pos)
-        except ValueError:
-            err("find-issue: the issue list could not be read (not JSON); refusing to guess that none exists")
-            return 1
-        if not isinstance(page, list):
-            err("find-issue: the issue list is not an array of issues; refusing to guess that none exists")
-            return 1
-        pages += 1
-        for it in page:
-            if isinstance(it, dict) and "pull_request" not in it and it.get("title") in (args.title, FAMILY_PREFIX + args.title) and found is None:
-                if not isinstance(it.get("number"), int) or isinstance(it.get("number"), bool):
-                    err("find-issue: the matching issue has no integer number; refusing to guess")
-                    return 1
-                found = it["number"]
-    if pages == 0:
+    try:
+        pages = json.loads(r.stdout)
+    except ValueError:
+        err("find-issue: the issue list could not be read (not JSON); refusing to guess that none exists")
+        return 1
+    if not isinstance(pages, list) or not all(isinstance(page, list) for page in pages):
+        err("find-issue: the issue list is not an array of issues; refusing to guess that none exists")
+        return 1
+    if not pages:
         err("find-issue: gh returned no page at all (an empty reply is not '[]'); refusing to guess that none exists")
         return 1
+    titles = (args.title, FAMILY_PREFIX + args.title)
+    found = next((it for page in pages for it in page
+                  if isinstance(it, dict) and "pull_request" not in it and it.get("title") in titles), None)
+    if found is not None:
+        found = found.get("number")
+        if not isinstance(found, int) or isinstance(found, bool):
+            err("find-issue: the matching issue has no integer number; refusing to guess")
+            return 1
     if found is not None:
         print(found)
     return 0
@@ -139,16 +108,17 @@ _OCI_TAG = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}")
 
 
 def _sub_purl(sid):
-    """(type, name, version) of a subcomponent package URL pkg:<type>/[<namespace>/...]<name>[@<version>].
-    Qualifiers ('?', even empty) and a subpath ('#') are not
-    supported: a checksum- or subpath-scoped exception cannot be checked against a finding, so it makes the VEX unreadable. The type must be lower-case
-    [a-z][a-z0-9.+-]*, every path segment non-blank (and free of an encoded '/'), and a version given with '@' non-empty; anything else is ValueError (the VEX
-    is unreadable). The name keeps its namespace and its case (percent-decoded: pkg:npm/%40scope/pkg is @scope/pkg); the type is
-    compared with the finding's (_vex_match)."""
+    """(type, name, version) of a subcomponent package URL pkg:<type>/[<namespace>/...]<name>[@<version>]. Qualifiers
+    ('?', even empty) and a subpath ('#') are not supported: a checksum- or subpath-scoped exception cannot be checked
+    against a finding, so it makes the VEX unreadable. The type must be lower-case [a-z][a-z0-9.+-]*, every path segment
+    non-blank (and free of an encoded '/'), and a version given with '@' non-empty; anything else is ValueError (the VEX
+    is unreadable). The name keeps its namespace and its case (percent-decoded: pkg:npm/%40scope/pkg is @scope/pkg); the
+    type is compared with the finding's (_vex_match)."""
     if not isinstance(sid, str) or not sid.startswith("pkg:"):
         raise ValueError("a subcomponent that is not a package URL (%r)" % (sid,))
     if "?" in sid or "#" in sid:
-        raise ValueError("a subcomponent package URL with qualifiers or a subpath, which cannot be matched against a finding (%r)" % sid)
+        raise ValueError("a subcomponent package URL with qualifiers or a subpath, which cannot be matched against "
+                         "a finding (%r)" % sid)
     typ, slash, path = sid[4:].partition("/")
     if not slash or not _PURL_TYPE.fullmatch(typ):
         raise ValueError("a subcomponent package URL without a lower-case type (%r)" % sid)
@@ -161,21 +131,25 @@ def _sub_purl(sid):
 
 
 def _same_package(name, version, sub_name, sub_version):
-    """namespace-preserving: the finding's full package name (namespace included) equals the subcomponent's, case-sensitively, and the versions are equal.
-    A subcomponent that names NO version stands for every version of that package (the same reading as the generated Inspector rule).
+    """namespace-preserving: the finding's full package name (namespace included) equals the subcomponent's,
+    case-sensitively, and the versions are equal. A subcomponent that names NO version stands for every version of that
+    package (the same reading as the generated Inspector rule).
     busybox is not alpine/busybox or evil/busybox, and @scope/pkg is not pkg."""
     return name == sub_name and (not sub_version or version == sub_version)
 
 
 def _parse_product(pid):
-    """None when the product is not ours; ValueError when it LOOKS like ours but is not in the exact form we accept (a blank, duplicate, upper-case or unknown
-    qualifier, a version or digest on an OCI product, a repository other than the one named by the product, an unknown variant or architecture): a form that
-    could parse as unscoped or as another product makes the whole document unreadable. Otherwise ("go",), ("go-versioned",) or ("oci", repository, variant|None, arch|None)."""
+    """None when the product is not ours; ValueError when it LOOKS like ours but is not in the exact form we accept (a
+    blank, duplicate, upper-case or unknown qualifier, a version or digest on an OCI product, a repository other than
+    the one named by the product, an unknown variant or architecture): a form that could parse as unscoped or as another
+    product makes the whole document unreadable. Otherwise ("go",), ("go-versioned",) or ("oci", repository,
+    variant|None, arch|None)."""
     if not isinstance(pid, str):
         raise ValueError("a product identifier that is not a string")
     go = "pkg:golang/github.com/fosterstack/cache"
     if pid.startswith(go) and pid[len(go):len(go) + 1] in ("/", "#", "&", "\n"):
-        raise ValueError("the Go product %r has a suffix (another module's name or a part these readers cannot place): the exact product only" % pid)
+        raise ValueError("the Go product %r has a suffix (another module's name or a part these readers cannot "
+                         "place): the exact product only" % pid)
     if not _gate.OUR_PRODUCTS.match(pid):
         return None
     base, _, query = pid.partition("?")
@@ -183,7 +157,7 @@ def _parse_product(pid):
         if "?" in pid:
             raise ValueError("a qualifier on the Go product %r" % pid)
         if "@" in base:
-            return ("go-versioned",)   # a version-pinned module cannot be tied to the release being scanned: it never applies
+            return ("go-versioned",)   # a pinned module cannot be tied to the scanned release: it never applies
         return ("go",)
     names = {"pkg:oci/cache": OUR_OCI_REPOS[0], "pkg:oci/cache-candidates": OUR_OCI_REPOS[1]}
     if base not in names:
@@ -202,8 +176,8 @@ def _parse_product(pid):
 
 
 def _vex_validate(doc):
-    """every nested shape the matcher reads, checked up front: anything else is ValueError (the VEX is unreadable), so a malformed statement can never be read as
-    'no restriction'. Returns nothing."""
+    """every nested shape the matcher reads, checked up front: anything else is ValueError (the VEX is unreadable), so a
+    malformed statement can never be read as 'no restriction'. Returns nothing."""
     if not isinstance(doc, dict) or not isinstance(doc.get("statements"), list):
         raise ValueError("not an OpenVEX document (an object with a list of statements)")
     for st in doc["statements"]:
@@ -229,14 +203,16 @@ def _vex_validate(doc):
             pid = p.get("@id") if p.get("@id") is not None else idf.get("purl")
             _parse_product(pid)
             subs = p.get("subcomponents", [])
-            if not isinstance(subs, list) or not all(isinstance(x, dict) and isinstance(x.get("@id"), str) for x in subs):
+            if (not isinstance(subs, list)
+                    or not all(isinstance(x, dict) and isinstance(x.get("@id"), str) for x in subs)):
                 raise ValueError("subcomponents that are not a list of objects with a string @id")
             for x in subs:
                 _sub_purl(x["@id"])
 
 
 def _vex_load(path):
-    """the published OpenVEX document, or ValueError/OSError: unreadable, not JSON, or any shape the matcher reads is wrong"""
+    """the published OpenVEX document, or ValueError/OSError: unreadable, not JSON, or any shape the matcher reads is
+    wrong"""
     with open(path, encoding="utf-8") as fh:
         doc = json.load(fh)
     _vex_validate(doc)
@@ -244,7 +220,8 @@ def _vex_load(path):
 
 
 def _image_repo(image_ref):
-    """ghcr.io/fosterstack/cache from ghcr.io/fosterstack/cache@sha256:<64 hex> (or :tag); None when it is not one of our two repositories or the digest is not a sha256"""
+    """ghcr.io/fosterstack/cache from ghcr.io/fosterstack/cache@sha256:<64 hex> (or :tag); None when it is not one of
+    our two repositories or the digest is not a sha256"""
     r, at, dig = str(image_ref or "").partition("@")
     if at and not re.fullmatch(r"sha256:[0-9a-f]{64}", dig):
         return None
@@ -257,10 +234,12 @@ def _image_repo(image_ref):
 
 
 def _vex_match(doc, finding, variant, image_repo):
-    """the first statement that removes this finding, or None: status not_affected or fixed (or affected while the finding has no fix), the vulnerability name or an alias equal to one of the finding's
-    ids, a product that is EXACTLY this image's repository (cache or cache-candidates, never the other) scoped to nothing or to this variant and platform, or the
-    repository-wide Go product (only when the image is one of our two repositories), and (when the product names subcomponents) the finding's package
-    name@version among them, namespace and case preserved (_same_package). The document was validated first."""
+    """(index, evidence) of the first statement that removes this finding, or None: status not_affected or fixed (or
+    affected while the finding has no fix), the vulnerability name or an alias equal to one of the finding's ids, a
+    product that is EXACTLY this image's repository (cache or cache-candidates, never the other) scoped to nothing or to
+    this variant and platform, or the repository-wide Go product (only when the image is one of our two repositories),
+    and (when the product names subcomponents) the finding's package name@version among them, namespace and case
+    preserved (_same_package). The document was validated first."""
     ids = {i for i in (finding.get("ids") or [finding.get("id")]) if i}
     pkg = (finding.get("package") or "", finding.get("version") or "")
     ftype = finding.get("type")   # the finding's purl type; None when the scanner gave none
@@ -276,15 +255,16 @@ def _vex_match(doc, finding, variant, image_repo):
         if not ({v["name"]} | set(v.get("aliases", []))) & ids:
             continue
         for pi, p in enumerate(st["products"]):
-            if (si, pi) in dead:   # a later statement of the same vulnerability, product and subcomponents replaces this one
+            if (si, pi) in dead:   # a later statement of the same vulnerability and packages replaces this one
                 continue
             idf = p.get("identifiers", {})
             pp = _parse_product(p.get("@id") if p.get("@id") is not None else idf.get("purl"))
             if pp is None or pp[0] == "go-versioned":
                 continue
             if pp[0] == "go" and image_repo is None:
-                continue   # the repository-wide Go product covers our two image repositories only, never an unreadable or foreign image
-            if pp[0] == "oci" and not (image_repo is not None and pp[1] == image_repo and pp[2] in (None, variant) and pp[3] in (None, arch)):
+                continue   # the repository-wide Go product covers our two image repositories, never a foreign image
+            if pp[0] == "oci" and not (image_repo is not None and pp[1] == image_repo
+                                       and pp[2] in (None, variant) and pp[3] in (None, arch)):
                 continue
             subs = []
             for x in p.get("subcomponents", []):
@@ -292,8 +272,10 @@ def _vex_match(doc, finding, variant, image_repo):
                 subs.append((typ, name, _gate.stdlib_version(typ, name, ver)))
             if subs and not pkg[0]:
                 continue   # a finding with no package identity never matches a statement that names packages
-            if not subs or any(_gate.types_cover(ftype, (t,)) and _same_package(pkg[0], fver, n, sv) for t, n, sv in subs):
-                return {"document": doc.get("@id"), "version": doc.get("version"), "statement": v["name"], "status": st["status"], "product": p.get("@id")}
+            covering = (_gate.types_cover(ftype, (t,)) and _same_package(pkg[0], fver, n, sv) for t, n, sv in subs)
+            if not subs or any(covering):
+                return si, {"document": doc.get("@id"), "version": doc.get("version"), "statement": v["name"],
+                            "status": st["status"], "product": p.get("@id")}
     return None
 
 
@@ -303,122 +285,7 @@ def err(msg):
 
 
 # --------------------------------------------------------------------------
-# B04f — platform-child enumeration validation.
-# --------------------------------------------------------------------------
-
-def _platform_usable(platform):
-    """A child platform is usable only with a real os AND architecture."""
-    if not isinstance(platform, dict):
-        return False
-    os_ = platform.get("os")
-    arch = platform.get("architecture")
-    for v in (os_, arch):
-        if not isinstance(v, str) or v.strip() == "" or v == "unknown":
-            return False
-    return True
-
-
-def _is_non_image_descriptor(desc):
-    """True only when a descriptor is EXPLICITLY a non-image
-    attestation/referrer (so its missing platform is intentional, not a
-    malformed image entry). Everything else is treated as an expected image
-    descriptor that MUST carry a usable platform."""
-    ann = desc.get("annotations") or {}
-    if not isinstance(ann, dict):
-        ann = {}
-    # Docker BuildKit attestation manifest (SBOM/provenance) child.
-    if ann.get("vnd.docker.reference.type") == "attestation-manifest":
-        return True
-    # OCI referrers artifact descriptor.
-    if isinstance(desc.get("artifactType"), str) and desc.get("artifactType"):
-        return True
-    # cosign signatures/attestations carried in annotations.
-    for k in ann:
-        if k.startswith("dev.cosign") or k.startswith("vnd.dev.cosign"):
-            return True
-    mt = desc.get("mediaType") or ""
-    if not isinstance(mt, str):
-        mt = ""
-    mt_l = mt.lower()
-    for marker in ("in-toto", "cosign", "vnd.dev.cosign", "spdx", "sbom",
-                   "vnd.in-toto"):
-        if marker in mt_l:
-            return True
-    return False
-
-
-def cmd_enumerate(args):
-    try:
-        with open(args.index) as fh:
-            index = json.load(fh)
-    except FileNotFoundError:
-        err("index file %s not found — refusing to guess the platform "
-            "inventory" % args.index)
-        return 1
-    except json.JSONDecodeError:
-        err("the manifest of %s did not return valid JSON — refusing "
-            "to guess the platform inventory" % args.ref)
-        return 1
-
-    if not isinstance(index, dict):
-        err("%s inspect result is not a JSON object — refusing to guess the "
-            "platform inventory" % args.ref)
-        return 1
-
-    lines = []
-    manifests = index.get("manifests")
-    if isinstance(manifests, list):
-        # A multi-platform index: EVERY expected image descriptor must carry
-        # a usable platform. A descriptor without one is tolerated only when
-        # it is explicitly a non-image attestation/referrer; a plain image
-        # descriptor missing its platform fails the whole job (B04f).
-        for i, desc in enumerate(manifests):
-            if not isinstance(desc, dict):
-                err("%s: manifest descriptor #%d is not an object — refusing "
-                    "to rescan a malformed inventory" % (args.ref, i))
-                return 1
-            digest = desc.get("digest")
-            if _platform_usable(desc.get("platform")):
-                p = desc["platform"]
-                lines.append("%s/%s\t%s@%s" % (
-                    p["os"], p["architecture"], args.repo, digest))
-                continue
-            if _is_non_image_descriptor(desc):
-                # An intentionally-ignored attestation/referrer descriptor.
-                continue
-            err("%s: image descriptor %s has no usable .platform.os/"
-                ".platform.architecture (null, empty, or 'unknown') and is "
-                "not an identified attestation/referrer descriptor — refusing "
-                "to silently drop an expected platform"
-                % (args.ref, digest))
-            return 1
-        if not lines:
-            err("index %s lists no usable platform children (empty, all "
-                "'unknown', or only attestation descriptors) — refusing to "
-                "rescan an empty inventory" % args.ref)
-            return 1
-    elif index.get("config") is not None and isinstance(
-            index.get("layers"), list):
-        # A RECOGNIZED single-image manifest (.config + .layers, not an
-        # index): scan it as itself.
-        lines.append("index\t%s" % args.ref)
-    else:
-        err("%s is neither a recognized multi-platform index (.manifests[] "
-            "with real platforms) nor a single-image manifest (.config + "
-            ".layers) — refusing to guess the platform inventory" % args.ref)
-        return 1
-
-    body = "".join(line + "\n" for line in lines)
-    if args.out:
-        with open(args.out, "w") as fh:
-            fh.write(body)
-    else:
-        sys.stdout.write(body)
-    return 0
-
-
-# --------------------------------------------------------------------------
-# B04d — per-child finding normalization (OS + application).
+# per-child finding normalization (OS + application).
 # --------------------------------------------------------------------------
 
 def _shape_ok(scanner, report):
@@ -433,7 +300,8 @@ def _shape_ok(scanner, report):
 
 
 def _normalize(scanner, report, platform, bad=None):
-    """Normalize a single child's report into a flat finding list, keeping the platform and project context on each one."""
+    """Normalize a single child's report into a flat finding list, keeping the platform and project context on each
+    one."""
     out = []
     if scanner == "grype":
         for m in report.get("matches") or []:
@@ -469,7 +337,8 @@ def _bad(bad):
 
 
 def _guard(out, bad, make):
-    """one scanner entry: a malformed one is counted (the run becomes an operational error) and skipped; the valid ones around it still count"""
+    """one scanner entry: a malformed one is counted (the run becomes an operational error) and skipped; the valid ones
+    around it still count"""
     try:
         f = make()
         if not isinstance(f.get("id"), str) and f.get("id") is not None:
@@ -498,10 +367,30 @@ def _osv_finding(v, pkg, src, platform):
         "package": pk.get("name"),
         "version": pk.get("version"),
         "type": _osv_type(pk.get("ecosystem"), pk.get("name")),
-        "fixed_in": None,
+        "fixed_in": _fixed_versions(v, pk),
         "platform": platform,
         "target": src,
     }
+
+
+def _fixed_versions(v, package):
+    """The versions the advisory gives as fixes of this package (not commit hashes); None when it gives none."""
+    def purl_type(named):
+        typ = _osv_type(named.get("ecosystem"), named.get("name"))
+        return typ and typ.split(":")[0]
+    name, typ = package.get("name"), purl_type(package)
+    fixed = []
+    for affected in v.get("affected") or []:
+        other = affected.get("package") or {}
+        if other.get("name") != name or typ not in (None, purl_type(other)):
+            continue
+        for span in affected.get("ranges") or []:
+            if span.get("type") == "GIT":
+                continue
+            for event in span.get("events") or []:
+                if "fixed" in event:
+                    fixed.append(event["fixed"])
+    return fixed or None
 
 
 def _osv_type(ecosystem, name):
@@ -531,11 +420,120 @@ def _merge_raw(scanner, valid_reports):
 
 
 # --------------------------------------------------------------------------
-# B04d + B04e — statement assembly and classification.
+# statement assembly and classification.
 # --------------------------------------------------------------------------
 
 # the scanners whose workflow step records each child's package count (the ones scanners.json lists)
 COUNTED = ("grype", "osv-scanner")
+
+
+def _read_children(path):
+    with open(path) as fh:
+        return [json.loads(line) for line in fh if line.strip()]
+
+
+def _read_json(path):
+    """The parsed file, or None when none is named or it cannot be read as JSON."""
+    if not path:
+        return None
+    try:
+        with open(path) as fh:
+            return json.load(fh)
+    except (json.JSONDecodeError, OSError):
+        return None
+
+
+def _harvest(scanner, children):
+    """(findings, the reports read, the platforms scanned, whether the rescan is incomplete) of the children's scans."""
+    contract = CONTRACTS[scanner]
+    findings, reports, platforms, incomplete = [], [], [], False
+    for child in children:
+        platform = child.get("platform")
+        code = child.get("exit")   # no exit code (absent or null) is not a clean exit: it never completed
+        if platform:
+            platforms.append(platform)
+        report = _read_json(child.get("report"))
+        completed = (isinstance(code, int) and not isinstance(code, bool)
+                     and (code in contract["clean"] or code in contract["finding"]))
+        # no findings are taken from a scan the scanner says it could not finish
+        if not completed or report is None or not _shape_ok(scanner, report):
+            incomplete = True
+            continue
+        reports.append(report)
+        count = child.get("packages")
+        if scanner in COUNTED and (isinstance(count, bool) or not isinstance(count, int) or count <= 0):
+            # a scanner that inventoried no package looked at nothing: `no findings` would prove nothing
+            err("the %s report of %s completed but the scan inventoried no package (packages=%r); "
+                "the rescan is incomplete, never clean" % (scanner, platform, count))
+            incomplete = True
+        bad = []
+        got = _normalize(scanner, report, platform, bad)
+        if bad:
+            err("%d malformed entries in the %s report of %s; the rescan is incomplete (the valid findings still count)"
+                % (len(bad), scanner, platform))
+            incomplete = True
+        if code in contract["finding"] and not got:
+            incomplete = True
+        findings.extend(got)
+    return findings, reports, platforms, incomplete
+
+
+def _apply_vex(args, findings):
+    """(findings kept, findings suppressed, indexes of the statements that suppressed, why the VEX failed or None)."""
+    try:
+        if not args.vex:
+            raise ValueError("no VEX document was given (--vex)")
+        doc = _vex_load(args.vex)
+    except (OSError, ValueError, TypeError, AttributeError, KeyError, RecursionError) as e:
+        error = "the VEX document cannot be used (%s); the rescan is incomplete" % e
+        err(error)
+        return findings, [], set(), error
+    kept, suppressed, used, error = [], [], set(), None
+    for f in findings:
+        try:
+            match = _vex_match(doc, f, args.variant, _image_repo(args.image_ref))
+        except (TypeError, AttributeError, KeyError, ValueError, RecursionError) as e:
+            error = "a finding could not be matched against the VEX (%s); the rescan is incomplete" % e
+            err(error)
+            match = None
+        if match:
+            index, evidence = match
+            used.add(index)
+            suppressed.append(dict(f, vex=evidence))
+        else:
+            kept.append(f)
+    return kept, suppressed, used, error
+
+
+def _verdict(incomplete, findings):
+    """An incomplete run is "error" also when it found a real CVE, which is still reported."""
+    if incomplete:
+        return "error"
+    return "findings" if findings else "clean"
+
+
+def _vex_evidence(args, filtered, error, used):
+    if args.vex and os.path.exists(args.vex) and error is None:
+        with open(args.vex, "rb") as fh:
+            data = fh.read()
+        statements = json.loads(data).get("statements", [])
+        return {
+            "document": args.vex,
+            "sha256": hashlib.sha256(data).hexdigest(),
+            "applicable_statements": [statements[i] for i in sorted(used)],
+            "document_statement_count": len(statements),
+            "filtered_by_pipeline": filtered,
+        }
+    if filtered:
+        return {"document": args.vex or None, "error": error, "filtered_by_pipeline": True}
+    return None
+
+
+def _scanner_meta(path):
+    if not path or not os.path.exists(path):
+        return {}
+    with open(path) as fh:
+        return dict(line.rstrip("\n").split("=", 1) for line in fh if "=" in line)
 
 
 def cmd_statement(args):
@@ -543,140 +541,27 @@ def cmd_statement(args):
     if scanner not in CONTRACTS:
         err("unknown scanner %r" % scanner)
         return 2
-    contract = CONTRACTS[scanner]
+    children = _read_children(args.children)
+    short = len(children) != args.expect_children
+    if short:
+        # a child's record is written after its scan: a scan that died first leaves the manifest short
+        err("the manifest holds %d child record(s) but %d child(ren) were enumerated; the rescan is incomplete, "
+            "never clean" % (len(children), args.expect_children))
+    findings, reports, platforms, incomplete = _harvest(scanner, children)
+    incomplete = incomplete or short or not children
 
-    children = []
-    with open(args.children) as fh:
-        for line in fh:
-            line = line.strip()
-            if line:
-                children.append(json.loads(line))
+    # an unreadable VEX is an error, never "no suppression": the findings stay counted and the run is red
+    filtered = vex_class(scanner) == "filtered"
+    suppressed, used, vex_error = [], set(), None
+    if filtered:
+        findings, suppressed, used, vex_error = _apply_vex(args, findings)
+    outcome = _verdict(incomplete or vex_error is not None, findings)
 
-    op_fail = False
-    if len(children) != args.expect_children:
-        # a child's record is written after its scan: a scan that died before writing its line leaves a manifest shorter than the enumeration
-        err("the manifest holds %d child record(s) but %d child(ren) were enumerated; the rescan is incomplete, never clean" % (len(children), args.expect_children))
-        op_fail = True
-
-    findings = []
-    consistent = True   # every child exited clean, or exited with the findings code AND the report really held findings
-    valid_reports = []
-    scanned_platforms = []
-
-    for child in children:
-        platform = child.get("platform")
-        code = child.get("exit")   # no exit code (absent or null) is not a clean exit: it never completed
-        report_path = child.get("report")
-        if platform:
-            scanned_platforms.append(platform)
-
-        report = None
-        if report_path and os.path.exists(report_path) \
-                and os.path.getsize(report_path) > 0:
-            try:
-                with open(report_path) as rf:
-                    report = json.load(rf)
-            except (json.JSONDecodeError, OSError):
-                report = None
-        valid = report is not None and _shape_ok(scanner, report)
-
-        completed = isinstance(code, int) and not isinstance(code, bool) and (code in contract["clean"] or code in contract["finding"])
-        if not completed:
-            # An operational-failure exit code: incomplete coverage, even if
-            # the tool still emitted well-shaped JSON (B04e). Do NOT harvest
-            # findings from a child the scanner said it could not finish.
-            op_fail = True
-            continue
-        if not valid:
-            # The exit code says it completed, but there is no usable report —
-            # a crash dump or an error object. Incomplete coverage.
-            op_fail = True
-            continue
-        valid_reports.append(report)
-        pk = child.get("packages")
-        if scanner in COUNTED and (isinstance(pk, bool) or not isinstance(pk, int) or pk <= 0):
-            # Register row 53 (zero packages = did not run): a scanner that completed but inventoried no package looked at nothing, so `no findings` proves
-            # nothing. The workflow records each child's package count; a missing, zero, negative or non-numeric one is an error, never clean.
-            err("the %s report of %s completed but the scan inventoried no package (packages=%r); the rescan is incomplete, never clean" % (scanner, platform, pk))
-            op_fail = True
-        bad = []
-        got = _normalize(scanner, report, platform, bad)
-        if bad:
-            err("%d malformed entries in the %s report of %s; the rescan is incomplete (the valid findings still count)" % (len(bad), scanner, platform))
-            op_fail = True
-        if code in contract["finding"] and not got:
-            consistent = False   # the scanner says "findings" but none could be read: never clean
-        findings.extend(got)
-
-    if not children:
-        # Enumeration should have failed before this; treat as incomplete.
-        op_fail = True
-
-    # For a scanner that cannot read the VEX itself, remove the findings the published VEX covers. An unreadable VEX (missing, not JSON, wrong shape,
-    # or no --vex at all) is an operational error, never "no suppression": the findings stay counted and the run is red.
-    klass = vex_class(scanner)
-    suppressed, vex_error, vex_doc = [], None, None
-    if klass == "filtered":
-        try:
-            if not args.vex:
-                raise ValueError("no VEX document was given (--vex)")
-            vex_doc = _vex_load(args.vex)
-        except (OSError, ValueError, TypeError, AttributeError, KeyError, RecursionError) as e:
-            vex_error = "the VEX document cannot be used (%s); the rescan is incomplete" % e
-            err(vex_error)
-            op_fail = True
-        if vex_doc is not None:
-            kept = []
-            for f in findings:
-                try:
-                    m = _vex_match(vex_doc, f, args.variant, _image_repo(args.image_ref))
-                except (TypeError, AttributeError, KeyError, ValueError, RecursionError) as e:
-                    vex_error = "a finding could not be matched against the VEX (%s); the rescan is incomplete" % e
-                    err(vex_error)
-                    op_fail = True
-                    m = None
-                if m:
-                    suppressed.append(dict(f, vex=m))
-                else:
-                    kept.append(f)
-            findings = kept
-
-    has_findings = len(findings) > 0
-    all_clean_exit = bool(children) and all(
-        c.get("exit") in contract["clean"] for c in children)
-
-    # Findings and completeness are INDEPENDENT (B04e): an incomplete run is
-    # always verdict=error even when a real CVE was also found; the CVE is
-    # still notified via has_findings, and the run still fails.
-    if op_fail:
-        outcome = "error"
-    elif has_findings:
-        outcome = "findings"
-    elif all_clean_exit:
-        outcome = "clean"
-    elif suppressed and consistent:
-        outcome = "clean"   # every finding the scanner reported is covered by the published VEX
-    else:
-        outcome = "error"
-
-    raw = _merge_raw(scanner, valid_reports)
     with open(args.raw_out, "w") as fh:
-        json.dump(raw, fh)
-
-    meta = {}
-    if args.meta and os.path.exists(args.meta):
-        for line in open(args.meta):
-            if "=" in line:
-                k, v = line.rstrip("\n").split("=", 1)
-                meta[k] = v
-
-    scope_limitation = None
-    if args.scope_file and os.path.exists(args.scope_file):
-        try:
-            scope_limitation = json.load(open(args.scope_file))
-        except (json.JSONDecodeError, OSError):
-            scope_limitation = None
-
+        json.dump(_merge_raw(scanner, reports), fh)
+    with open(args.raw_out, "rb") as fh:
+        raw_sha256 = hashlib.sha256(fh.read()).hexdigest()
+    meta = _scanner_meta(args.meta)
     statement = {
         "schema": "https://fosterstack.com/rescan-statement/v1",
         "scanned_at": args.scanned_at,
@@ -687,46 +572,23 @@ def cmd_statement(args):
         "scanner": scanner,
         "scanner_version": meta.get("version", "unknown"),
         "scanner_database": meta.get("db", "unknown"),
-        "scanned_platforms": scanned_platforms,
-        "coverage_scope_limitation": scope_limitation,
-        "policy": ("block at any severity; the published VEX document is the "
-                   "only exception"),
+        "scanned_platforms": platforms,
+        "coverage_scope_limitation": _read_json(args.scope_file),
+        "policy": "block at any severity; the published VEX document is the only exception",
         "verdict": outcome,
         "findings": findings,
         "vex_suppressed": suppressed,
-        "raw_report": {
-            "path": "findings-raw.json",
-            "sha256": hashlib.sha256(
-                open(args.raw_out, "rb").read()).hexdigest(),
-        },
+        "raw_report": {"path": "findings-raw.json", "sha256": raw_sha256},
     }
-
-    if args.vex and os.path.exists(args.vex) and vex_error is None:
-        vex = json.load(open(args.vex))
-        short = args.digest.split(":")[-1]
-        applicable = [
-            st for st in vex.get("statements", [])
-            if any(str(p.get("@id", "")).endswith(short)
-                   or args.digest in json.dumps(p)
-                   for p in (st.get("products") or []))
-        ]
-        statement["vex"] = {
-            "document": args.vex,
-            "sha256": hashlib.sha256(open(args.vex, "rb").read()).hexdigest(),
-            "applicable_statements": applicable,
-            "document_statement_count": len(vex.get("statements", [])),
-            "filtered_by_pipeline": klass == "filtered",
-        }
-    elif klass == "filtered":
-        statement["vex"] = {"document": args.vex or None, "error": vex_error, "filtered_by_pipeline": True}
-
+    evidence = _vex_evidence(args, filtered, vex_error, used)
+    if evidence:
+        statement["vex"] = evidence
     with open(args.out, "w") as fh:
         json.dump(statement, fh, indent=1)
 
-    print(json.dumps({"verdict": outcome, "count": len(findings),
-                      "has_findings": has_findings,
-                      "platforms": scanned_platforms}))
-
+    has_findings = bool(findings)
+    print(json.dumps({"verdict": outcome, "count": len(findings), "has_findings": has_findings,
+                      "platforms": platforms}))
     if args.github_output:
         with open(args.github_output, "a") as gh:
             gh.write("outcome=%s\n" % outcome)
@@ -738,20 +600,14 @@ def main(argv):
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="cmd", required=True)
 
-    pe = sub.add_parser("enumerate", help="validate & emit platform children")
-    pe.add_argument("--index", required=True)
-    pe.add_argument("--repo", required=True)
-    pe.add_argument("--ref", default="index")
-    pe.add_argument("--out")
-    pe.set_defaults(func=cmd_enumerate)
-
     ps = sub.add_parser("statement", help="merge, classify, write statement")
     ps.add_argument("--scanner", required=True)
     ps.add_argument("--children", required=True)
     ps.add_argument("--meta")
     ps.add_argument("--vex")
     ps.add_argument("--scope-file")
-    ps.add_argument("--expect-children", type=int, required=True, help="how many children the workflow enumerated; fewer records than that is an incomplete rescan")
+    ps.add_argument("--expect-children", type=int, required=True,
+                    help="how many children the workflow enumerated; fewer records than that is an incomplete rescan")
     ps.add_argument("--release", default="")
     ps.add_argument("--variant", default="")
     ps.add_argument("--digest", default="")
@@ -762,7 +618,8 @@ def main(argv):
     ps.add_argument("--github-output")
     ps.set_defaults(func=cmd_statement)
 
-    pf = sub.add_parser("find-issue", help="print the number of the open tracking issue with this title (every page), or nothing")
+    pf = sub.add_parser("find-issue",
+                        help="print the number of the open tracking issue with this title (every page), or nothing")
     pf.add_argument("--title", required=True)
     pf.add_argument("--label", default="daily-rescan")
     pf.add_argument("--repo")

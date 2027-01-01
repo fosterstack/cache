@@ -17,16 +17,16 @@ type lruCounter struct {
 	calls atomic.Int64
 }
 
-func (l *lruCounter) LeastRecentlyUsed(n int) ([]metadata.Entry, error) {
+func (l *lruCounter) LeastRecentlyUsed() ([]metadata.Entry, error) {
 	l.calls.Add(1)
-	return l.metaStore.LeastRecentlyUsed(n)
+	return l.metaStore.LeastRecentlyUsed()
 }
 
 // fillOrdered puts n one-byte entries k000.. in order, uncapped, so their
 // last-access times rise with the key, and installs the counting wrapper.
 func fillOrdered(t *testing.T, n int) (*Cache, *lruCounter) {
 	t.Helper()
-	c := newLockTestCache(t)
+	c := newTestCache(t)
 	for i := 0; i < n; i++ {
 		if _, err := c.Put(context.Background(), fmt.Sprintf("k%03d", i), strings.NewReader("x")); err != nil {
 			t.Fatalf("Put: %v", err)
@@ -43,7 +43,7 @@ func fillOrdered(t *testing.T, n int) (*Cache, *lruCounter) {
 func TestEvictToFitLoadsIndexOnce(t *testing.T) {
 	c, lc := fillOrdered(t, 300)
 	c.maxBytes = 100
-	c.evictToFit(context.Background())
+	c.evictToFit("")
 
 	if got := lc.calls.Load(); got != 1 {
 		t.Errorf("LeastRecentlyUsed called %d times, want 1", got)
@@ -86,7 +86,7 @@ func TestEvictToFitStepsPastLockedKeys(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		c.evictToFit(context.Background())
+		c.evictToFit("")
 	}()
 	select {
 	case <-done:

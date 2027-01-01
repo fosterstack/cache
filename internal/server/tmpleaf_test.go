@@ -7,15 +7,17 @@ import (
 	"testing"
 )
 
-// REQ-PROTO-003-AC4: over the HTTP handler, keys whose leaf starts with
-// ".tmp-" (top level, nested, and shaped exactly like a generated
-// temporary name) are stored and read back with the same bytes.
+// REQ-PROTO-003-AC4: keys whose leaf starts with ".tmp-", one shaped like a generated temporary
+// name included, are stored and read back.
 func TestTmpLeafKeysOverHTTP(t *testing.T) {
 	h := newTestHandler(t, Credentials{})
 	srv := httptest.NewServer(h)
 	defer srv.Close()
 
-	keys := []string{".tmp-x", "a/b/.tmp-y", ".tmp-0123456789abcdef0123456789abcdef", "ab/.tmp-0123456789abcdef0123456789abcdef"}
+	keys := []string{
+		".tmp-x", "a/b/.tmp-y",
+		".tmp-0123456789abcdef0123456789abcdef", "ab/.tmp-0123456789abcdef0123456789abcdef",
+	}
 	for _, k := range keys {
 		resp := doReq(t, mustReq(t, http.MethodPut, srv.URL+"/"+k, "body:"+k))
 		if resp.StatusCode != http.StatusCreated {

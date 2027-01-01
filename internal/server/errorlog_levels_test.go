@@ -17,7 +17,6 @@ func errorLogOutput(t *testing.T, lines ...string) string {
 	return buf.String()
 }
 
-// Error log levels: a TLS handshake error is DEBUG, so an INFO handler drops it.
 func TestErrorLogHandshakeIsDebug(t *testing.T) {
 	out := errorLogOutput(t, "http: TLS handshake error from 203.0.113.5:4411: EOF")
 	if out != "" {
@@ -50,7 +49,8 @@ func TestErrorLogOtherLinesAreError(t *testing.T) {
 			t.Errorf("output carries %s: %q", leak, out)
 		}
 	}
-	if !strings.Contains(out, "<addr>") || !strings.Contains(out, "boom") || !strings.Contains(out, "too many open files") {
+	kept := strings.Contains(out, "boom") && strings.Contains(out, "too many open files")
+	if !strings.Contains(out, "<addr>") || !kept {
 		t.Errorf("output lost content: %q", out)
 	}
 }

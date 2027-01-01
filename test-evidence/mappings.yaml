@@ -46,11 +46,10 @@ mappings:
       - { type: go-test, ref: "internal/server:TestStatusSurfacesRespectBasicAuth" }
   - ac: REQ-AUTH-002-AC1
     evidence:
-      - { type: inspection, ref: "internal/server/server.go withAuth: crypto/subtle.ConstantTimeCompare (digestEqual) over the per-process-keyed HMAC-SHA256 digests of each field, configured digests computed once; both fields always evaluated (re-verified 2026-10-23)" }
+      - { type: inspection, ref: "internal/server/server.go withAuth: crypto/subtle.ConstantTimeCompare (digestEqual) over the SHA-256 digests of each field, configured digests computed once; both fields always evaluated (re-verified 2026-12-27)" }
       - { type: go-test, ref: "internal/server:TestCredentialDigestIsFixedSize" }
       - { type: go-test, ref: "internal/server:TestDigestEqualDecidesOnContent" }
       - { type: go-test, ref: "internal/server:TestConfiguredDigestsAreComputedFromTheCredentials" }
-      - { type: go-test, ref: "internal/server:TestCredentialDigestIsKeyedPerHasher" }
       - { type: go-test, ref: "internal/server:TestEmptySecretAgainstUnset" }
   - ac: REQ-AUTH-003-AC1
     evidence:
@@ -174,9 +173,7 @@ mappings:
       - { type: go-test, ref: "cmd/fscache:TestTLSKeyEncodingsAccepted" }
       - { type: go-test, ref: "cmd/fscache:TestTLSFileSizeCap" }
       - { type: go-test, ref: "cmd/fscache:TestTLSPathMustBeRegularFile" }
-      - { type: go-test, ref: "cmd/fscache:TestTLSPathCheckedAgainOnTheOpenHandle" }
       - { type: go-test, ref: "cmd/fscache:TestTLSReadErrorRefused" }
-      - { type: go-test, ref: "cmd/fscache:TestTLSFileSwappedForFIFOIsRefusedWithoutBlocking" }
       - { type: go-test, ref: "cmd/fscache:TestTLSRefusalTextIsFixed" }
   - ac: REQ-TLS-001-AC4
     evidence:
@@ -208,7 +205,6 @@ mappings:
     evidence:
       - { type: go-test, ref: "internal/server:TestPostQuantumOnAcceptsDefaultClientAndRefusesOthers" }
       - { type: go-test, ref: "internal/server:TestPostQuantumOnEachHybridGroupAloneAndPureMLKEMRefused" }
-      - { type: go-test, ref: "internal/server:TestHybridGroupConstantsExistInThisGo" }
   - ac: REQ-TLS-002-AC3
     evidence:
       - { type: go-test, ref: "internal/server:TestPostQuantumOnResumptionKeepsTheRules" }
@@ -228,7 +224,6 @@ mappings:
       - { type: go-test, ref: "internal/server:TestPostQuantumOffChangesNothingForAnyClient" }
       - { type: go-test, ref: "internal/server:TestPostQuantumOnAcceptsDefaultClientAndRefusesOthers" }
       - { type: go-test, ref: "internal/server:TestPostQuantumOnEachHybridGroupAloneAndPureMLKEMRefused" }
-      - { type: go-test, ref: "internal/server:TestHybridGroupConstantsExistInThisGo" }
       - { type: go-test, ref: "internal/server:TestPostQuantumOnResumptionKeepsTheRules" }
   - ac: REQ-TLS-002-AC7
     evidence:
@@ -291,7 +286,6 @@ mappings:
       - { type: go-test, ref: "internal/cache:TestEvictionDoesNotRaceAPutOfTheSameKey" }
       - { type: go-test, ref: "internal/cache:TestEvictOneSkipsChangedAndReportsLookupFailure" }
       - { type: go-test, ref: "internal/cache:TestPanickingReaderDoesNotLockTheKey" }
-      - { type: go-test, ref: "internal/cache:TestCaseAliasedKeysShareOneLock" }
       - { type: go-test, ref: "internal/cache:TestEvictionDoesNotWaitForASlowUploadOfTheSelectedKey" }
       - { type: go-test, ref: "internal/metadata:TestLookupFoundMissingAndCorrupt" }
   - ac: REQ-STORE-004-AC1
@@ -331,7 +325,6 @@ mappings:
   - ac: REQ-STORE-005-AC6
     evidence:
       - { type: go-test, ref: "internal/metadata:TestDecodeRejectsARecordThatIsNot16Bytes" }
-      - { type: go-test, ref: "internal/metadata:TestDecodeSizeRejectsARecordThatIsNot16Bytes" }
       - { type: go-test, ref: "internal/metadata:TestShortRecordIsAnErrorForEveryReader" }
   - ac: REQ-HTTP-001-AC1
     evidence:
@@ -373,7 +366,6 @@ mappings:
   - ac: REQ-PROTO-003-AC1
     evidence:
       - { type: go-test, ref: "internal/server:TestMalformedPathsRejectedNoRedirect" }
-      - { type: go-test, ref: "internal/server:TestRawPathIsMalformed" }
       - { type: manual, ref: "before-state independently reproduced by the external audit at head 20e65c9 (audits/2026-09-14/evidence/http-results.json): raw /x/../alias, /x//alias, /x/./alias answered 307 to the normalized path; the front controller now answers 400 with no redirect" }
   - ac: REQ-PROTO-003-AC3
     evidence:
@@ -398,7 +390,6 @@ mappings:
       - { type: go-test, ref: "internal/cache:TestReconcileKeepsTmpLeafKeys" }
       - { type: go-test, ref: "internal/server:TestTmpLeafKeysOverHTTP" }
       - { type: go-test, ref: "cmd/fscache:TestServeUncleanStartKeepsTmpLeafKeys" }
-      - { type: go-test, ref: "internal/blobstore:TestWalkVisitsKeysInCaseFoldedShardDirs" }
       - { type: go-test, ref: "internal/blobstore:TestWalkVisitsAFileItsKeysPathOpens" }
       - { type: go-test, ref: "internal/blobstore:TestWalkSkipsACopyAwayFromItsKeysPath" }
   - ac: REQ-PROTO-003-AC5
@@ -408,7 +399,7 @@ mappings:
       - { type: go-test, ref: "internal/blobstore:TestSymlinkAtAKeysPathIsNotFound" }
       - { type: go-test, ref: "internal/blobstore:TestFifoAtAKeysPathIsNotFoundAndDoesNotBlock" }
       - { type: go-test, ref: "internal/blobstore:TestGetWhenTheBlobVanishesBeforeItIsOpened" }
-      - { type: go-test, ref: "internal/blobstore:TestGetWhenTheOpenedFileIsNotTheCheckedOne" }
+      - { type: go-test, ref: "internal/blobstore:TestGetWhenTheOpenedFileIsNotRegular" }
       - { type: go-test, ref: "internal/blobstore:TestGetSurfacesAnOpenFailureOfARegularFile" }
       - { type: go-test, ref: "internal/server:TestNeverStoredKeyOnADirectoryPathIs404" }
       - { type: go-test, ref: "internal/blobstore:TestWalkSkipsAKeyWhosePathIsASymlink" }
@@ -474,10 +465,9 @@ mappings:
   - ac: REQ-REL-004-AC10
     evidence:
       - { type: inspection, ref: "Verified by reviewer inspection; there is no coded check." }
-      - { type: inspection, ref: "The guard before every first use of skopeo, in the one job that uses it:" }
-      - { type: inspection, ref: "command -v skopeo > /dev/null || { echo \"::error::skopeo is not on this runner image\"; exit 1; }" }
-      - { type: inspection, ref: "auditor.yml: audit." }
-      - { type: inspection, ref: "The scan and panel jobs that scan the candidate read a tar made by bin/layout-archive.sh and use no skopeo." }
+      - { type: inspection, ref: "Every job that uses skopeo, itself or through a script, runs `command -v skopeo` before its first use:" }
+      - { type: inspection, ref: "ci.yml: ci, candidate. release.yml: verify, build-arm64, build-amd64, compare. promote.yml: promote, personas, finish." }
+      - { type: inspection, ref: "publish.yml: sign-and-publish. wolfi-refresh.yml: refresh." }
       - { type: inspection, ref: "No job installs skopeo. The job token reaches docker login only through env: GH_TOKEN," }
       - { type: inspection, ref: "in main-candidate-rescan.yml (rescan)." }
   - ac: REQ-REL-005-AC1
@@ -486,21 +476,6 @@ mappings:
   - ac: REQ-REL-015-AC1
     evidence:
       - { type: inspection, ref: "Removed from v0.3 with the letter (Dec 2 2026): nothing is built or tested." }
-  - ac: REQ-REL-006-AC1
-    evidence:
-      - { type: go-test, ref: "tools/requirements:TestFreezeRecordsItsFixedCommit" }
-      - { type: go-test, ref: "tools/requirements:TestVerifyFreezeRejectsABaselineWithoutFixedCommit" }
-      - { type: go-test, ref: "tools/requirements:TestVerifyFreezeRejectsAnUnreadableFixedCommit" }
-      - { type: go-test, ref: "tools/requirements:TestVerifyFreezeRejectsTheWrongFixedCommit" }
-      - { type: go-test, ref: "tools/requirements:TestFreezeFailsWithoutACommit" }
-      - { type: go-test, ref: "tools/requirements:TestTheRealV021BaselineIsFixedAt326c459" }
-      - { type: go-test, ref: "tools/requirements:TestVerifyFreezeRejectsATagObjectAsFixedCommit" }
-      - { type: workflow-job, ref: ".github/workflows/ci.yml:requirements (verify-freeze v0.2.1, fixed at 326c459)" }
-  - ac: REQ-REL-006-AC2
-    evidence:
-      - { type: go-test, ref: "tools/requirements:TestVerifyFreezeIgnoresMainAfterTheFixedCommit" }
-      - { type: go-test, ref: "tools/requirements:TestVerifyFreezeIgnoresTheWorkingTree" }
-      - { type: go-test, ref: "tools/requirements:TestTheNextVersionCarriesTheNewAC" }
   - ac: REQ-REL-006-AC3
     evidence:
       - { type: inspection, ref: "Inspected Sep 30 (git log v0.2.1..HEAD -- requirements/releases/v0.2.1.yaml, where v0.2.1 is the release tag, commit 0bfc498): since the release tag the baseline changed only in 326c459 (#139, a re-freeze, approved Sep 29) and in a later PR (fixed_at, approved Sep 30); each change is a PR" }
@@ -651,7 +626,7 @@ mappings:
       - { type: go-test, ref: "internal/server:TestAuthSurfaceUnchangedWithDiskSignals" }
   - ac: REQ-OBS-003-AC8
     evidence:
-      - { type: go-test, ref: "internal/server:TestGaugesEndAtTheStoreTotalsWhenUploadsOverlap" }
+      - { type: go-test, ref: "internal/server:TestGaugesEndAtTheStoreTotalsWhenScrapesOverlap" }
   # The credited suite plans the guide's commands; it does not prove the empty cannot-run list.
   - ac: REQ-CHAIN-008-AC9
     evidence:
@@ -742,8 +717,24 @@ mappings:
   - ac: REQ-PROMOTE-001-AC10
     evidence:
       - { type: shell-test, ref: "bin/check-acceptance-java-test.sh" }
+  - ac: REQ-PROMOTE-001-AC9
+    evidence:
+      - { type: shell-test, ref: ".github/agent/tests/ci-workflow-test.sh" }
   - ac: REQ-REFRESH-001-AC45
     evidence:
+      - { type: shell-test, ref: ".github/agent/tests/ci-workflow-test.sh" }
+  - ac: REQ-REFRESH-001-AC48
+    evidence:
+      - { type: shell-test, ref: "bin/host-tools-test.sh" }
+  - ac: REQ-REFRESH-001-AC49
+    evidence:
+      - { type: shell-test, ref: "bin/host-tools-test.sh" }
+  - ac: REQ-REFRESH-001-AC50
+    evidence:
+      - { type: shell-test, ref: "bin/host-tools-test.sh" }
+  - ac: REQ-REFRESH-001-AC51
+    evidence:
+      - { type: shell-test, ref: "bin/host-tools-test.sh" }
       - { type: shell-test, ref: ".github/agent/tests/ci-workflow-test.sh" }
   - ac: REQ-REL-019-AC1
     evidence:

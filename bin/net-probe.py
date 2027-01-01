@@ -3,10 +3,11 @@
 
   net-probe.py
 
-Connects to 192.0.2.1:9 (TEST-NET-1, never routed) and exits with the connect errno: 0 if it connected, ENETUNREACH (101)
-inside a namespace with no route, another errno otherwise. The build drivers run it as `sudo unshare -n python3
-bin/net-probe.py` after a failed sealed tool call: 101 means the sealed tool really attempted a network call (exit 4);
-anything else means the namespace was not sealed, which is its own failure.
+Connects to 192.0.2.1:9 (TEST-NET-1, never routed) and exits with the connect errno: 0 if it connected,
+ENETUNREACH (101) inside a namespace with no route, another errno otherwise.
+The build drivers run it as `sudo unshare -n python3 bin/net-probe.py` after a failed sealed tool call: 101 means the
+sealed tool really attempted a network call (exit 4); anything else means the namespace was not sealed, which is its
+own failure.
 """
 import errno
 import socket

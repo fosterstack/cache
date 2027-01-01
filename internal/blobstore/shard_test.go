@@ -3,6 +3,7 @@ package blobstore
 import (
 	"bytes"
 	"io"
+	"io/fs"
 	"math/rand/v2"
 	"strings"
 	"testing"
@@ -12,21 +13,9 @@ import (
 // under the fixed shard "__" of their directory; every other key keeps
 // exactly the path it had before.
 
-// leavesRoot reports whether a store-relative path has a segment
-// equal to "..", or does not stay inside the root. "Starts with '..'" is
-// read as a first SEGMENT of "..": a directory segment such as "..a" is a
-// valid key part and stays inside the root.
-func leavesRoot(rel string) bool {
-	if rel == "" || rel == ".." || strings.HasPrefix(rel, "/") || strings.HasPrefix(rel, "../") {
-		return true
-	}
-	for _, seg := range strings.Split(rel, "/") {
-		if seg == ".." || seg == "." || seg == "" {
-			return true
-		}
-	}
-	return false
-}
+// leavesRoot reports whether a store-relative path is not one that stays
+// inside the root. A directory segment such as "..a" stays inside.
+func leavesRoot(rel string) bool { return rel == "." || !fs.ValidPath(rel) }
 
 func readAll(t *testing.T, s *Store, key string) string {
 	t.Helper()
@@ -146,8 +135,7 @@ func TestWalkReturnsDotLeafKeys(t *testing.T) {
 }
 
 // REQ-PROTO-003-AC3: every key whose leaf does not start with '..' keeps
-// exactly the path it had before (values computed from the code at
-// 6195872 and hard-coded).
+// exactly the path it had before.
 func TestRelPathUnchangedForOtherKeys(t *testing.T) {
 	long := strings.Repeat("f", 255)
 	nested := strings.TrimSuffix(strings.Repeat("d/", 15), "/") + "/leaf"
@@ -167,7 +155,8 @@ func TestRelPathUnchangedForOtherKeys(t *testing.T) {
 		{"__", "__/__"},
 		{".-", ".-/.-"},
 		{"abc", "ab/abc"},
-		{"abc123def4567890abc123def4567890abc123def4567890abc123def45678", "ab/abc123def4567890abc123def4567890abc123def4567890abc123def45678"},
+		{"abc123def4567890abc123def4567890abc123def4567890abc123def45678",
+			"ab/abc123def4567890abc123def4567890abc123def4567890abc123def45678"},
 		{"0123456789abcdef0123456789abcdef", "01/0123456789abcdef0123456789abcdef"},
 		{long, "ff/" + long},
 		{"__x", "__/__x"},
@@ -221,7 +210,8 @@ func TestRelPathUnchangedForOtherKeys(t *testing.T) {
 // REQ-PROTO-003-AC3: the path of a key whose leaf starts with '..' has no
 // '..' segment.
 func TestRelPathDotLeafHasNoDotDotSegment(t *testing.T) {
-	for _, key := range []string{"...", "..x", "..0", "a/..x", "a/b/..", "..a/..b", "x/....", strings.Repeat("a/", 15) + ".." + strings.Repeat("z", 253)} {
+	longest := strings.Repeat("a/", 15) + ".." + strings.Repeat("z", 253)
+	for _, key := range []string{"...", "..x", "..0", "a/..x", "a/b/..", "..a/..b", "x/....", longest} {
 		if ValidateKey(key) != nil {
 			continue // not a key the store accepts; nothing to place
 		}

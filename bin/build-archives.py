@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """Build's Linux archives (REQ-PLAT-001): the four tar.gz files Release publishes, made from the melange repo's apks.
 
-  build-archives.py --melange-repo DIR --version V --out DIR
+  build-archives.py --melange-repo DIR --version V --apk-version A --out DIR
       (V is the tag minus the leading v; SOURCE_DATE_EPOCH is read from the environment)
 
-DIR/x86_64/ and DIR/aarch64/ each hold the standard apk fscache-<ver>-r0.apk and the fips apk fscache-fips-<ver>-r0.apk
-(<ver> is V with -rc written _rc). For each variant and architecture the binary is read with
+DIR/x86_64/ and DIR/aarch64/ each hold the standard apk fscache-<A>-r0.apk and the fips apk fscache-fips-<A>-r0.apk
+(A is the apk spelling of V: -rc written _rc). For each variant and architecture the binary is read with
 `python3 bin/apk-tool.py cat APK usr/bin/fscache` and written to OUT under the archive names of the release:
   fscache_<V>_linux_<amd64|arm64>.tar.gz       holds one file, fscache       (standard)
   fscache-fips_<V>_linux_<amd64|arm64>.tar.gz  holds one file, fscache-fips  (fips)
@@ -17,16 +17,11 @@ import argparse
 import gzip
 import io
 import os
-import re
 import subprocess
 import sys
 import tarfile
 
 ARCHES = (("x86_64", "amd64"), ("aarch64", "arm64"))
-# matches "0.3.0-rc1" and "0.0.0-rc.1"; refuses "0.3" and "v0.3.0"
-VERSION = re.compile(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-rc[1-9][0-9]*)?|0\.0\.0-rc\.1")
-
-
 def refuse(why):
     sys.stderr.write("archives refused: %s\n" % why)
     sys.exit(1)
@@ -65,19 +60,16 @@ def main(argv):
     p = argparse.ArgumentParser(prog="build-archives.py")
     p.add_argument("--melange-repo", required=True)
     p.add_argument("--version", required=True)
+    p.add_argument("--apk-version", required=True)
     p.add_argument("--out", required=True)
     args = p.parse_args(argv)
-    if not VERSION.fullmatch(args.version):
-        refuse("version %r is not X.Y.Z, X.Y.Z-rcN or 0.0.0-rc.1" % args.version)
-    # the apk spelling: 0.3.0-rc1 and 0.0.0-rc.1 are 0.3.0_rc1 and 0.0.0_rc1
-    apk_version = args.version.replace("-rc.", "-rc").replace("-rc", "_rc")
     sde = os.environ.get("SOURCE_DATE_EPOCH", "0")
     if not sde.isdigit():
         refuse("SOURCE_DATE_EPOCH %r is not digits" % sde)
     os.makedirs(args.out, exist_ok=True)
     for binary_name in ("fscache", "fscache-fips"):
         for arch, goarch in ARCHES:
-            binary = read_binary(find_apk(args.melange_repo, arch, "%s-%s-r0.apk" % (binary_name, apk_version)))
+            binary = read_binary(find_apk(args.melange_repo, arch, "%s-%s-r0.apk" % (binary_name, args.apk_version)))
             path = os.path.join(args.out, "%s_%s_linux_%s.tar.gz" % (binary_name, args.version, goarch))
             with open(path, "wb") as f:
                 f.write(archive_bytes(binary_name, binary, int(sde)))

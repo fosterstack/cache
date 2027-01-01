@@ -180,8 +180,8 @@ def _cdx_findings(doc, comps, inspector=False):
                 raise ValueError("vulnerability %s affects %r, which is not a component of the report: "
                                  "the report is incomplete" % (v.get("id") or "?", a.get("ref")))
             name, ver = purl_name_version(c.get("purl") or "")
-            if not name:
-                name, ver = (c.get("name") or "?"), (c.get("version") or "")
+            name = name or c.get("name") or "?"
+            ver = ver or c.get("version") or ""
             if name == "?":   # the component has neither a package URL nor a name: still a finding nobody can attribute
                 raise ValueError("vulnerability %s affects the component %r, which has neither a package URL "
                                  "nor a name: the report is incomplete" % (v.get("id") or "?", a.get("ref")))

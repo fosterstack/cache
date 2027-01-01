@@ -6,14 +6,14 @@
   <parent>
     <groupId>com.fosterstack.bench</groupId>
     <artifactId>maven-sample</artifactId>
-    <version>0.0.1</version>
+    <version>0.0.1-SNAPSHOT</version>
   </parent>
   <artifactId>app</artifactId>
   <dependencies>
     <dependency>
       <groupId>com.fosterstack.bench</groupId>
       <artifactId>lib</artifactId>
-      <version>0.0.1</version>
+      <version>0.0.1-SNAPSHOT</version>
     </dependency>
     <dependency>
       <groupId>org.junit.jupiter</groupId>

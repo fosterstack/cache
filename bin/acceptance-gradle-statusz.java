@@ -1,4 +1,3 @@
-// bin/acceptance-gradle-statusz.java URL: prints the body of a GET, made with the Java that runs it (a source-file program).
 // The post-quantum check reads /statusz with it: the runner's curl and openssl do not offer a hybrid key exchange.
 import java.net.URI;
 import java.net.http.HttpClient;

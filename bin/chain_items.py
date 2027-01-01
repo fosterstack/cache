@@ -6,11 +6,10 @@ REQ-CHAIN-004-AC3, AC8, AC9):
   items-merge      both fragments plus the images and archives become items.json and digests.json (Sign's input)
   record-env       a Witness record holds no token variable and no token value
 
-None of them checks a signature: the `verify` or `stage-start` line that runs right before in the stage script does that. They are
-tested against the REAL code by the bind test suite, and the layout of the items is documented in
-the test harness (PROPOSED/UNVERIFIED; cache's apk tool and image assembly script fix the apk digest and the image digest).
+None of them checks a signature: the `verify` or `stage-start` line right before in the stage script does that.
 A refusal is `refused at <stage>: <cause>: <names>` on stderr and exit 1; a usage problem is `usage: ...` and exit 2.
 """
+import fnmatch
 import hashlib
 import json
 import os
@@ -18,33 +17,31 @@ import re
 import subprocess
 import sys
 
-from chain_common import b64d, refuse, strict_json
+from chain_common import (ENV_ATTESTOR, PRODUCT_PREFIX, b64d, is_sha256_digest, refuse, sha256_file, strict_json,
+                          walk_without_links)
 
-PRODUCT = "https://witness.dev/attestations/product/v0.1/file:"
 HERE = os.path.dirname(os.path.abspath(__file__))
 APK_TOOL = os.path.join(HERE, "..", "bin/apk-tool.py")
-# the committed list of the 34 items (the file's name is from the rebuild it served)
+# the committed list of the items
 ITEM_LIST = os.path.join(HERE, "..", ".github", "policy", "rebuild-items.json")
-DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 ARCHES = {"x86_64": "amd64", "aarch64": "arm64"}            # the apk architecture name -> the image and archive name
 IMAGES = {"production": "standard", "fips": "fips"}         # image -> apk variant
-TOKEN_NAMES = ("ACTIONS_ID_TOKEN_REQUEST_TOKEN", "ACTIONS_ID_TOKEN_REQUEST_URL", "ACTIONS_RUNTIME_TOKEN", "ACTIONS_RUNTIME_URL",
-               "GH_TOKEN", "GITHUB_TOKEN", "SIGSTORE_ID_TOKEN", "AWS_WEB_IDENTITY_TOKEN_FILE", "AWS_ROLE_ARN",
-               "DOCKERHUB_USERNAME", "DOCKERHUB_TOKEN", "RELEASE_ROLE_ARN", "RELEASE_TOKEN_FILE")      # rc-2 R4 (Fable): Release's own credentials, which its six Witness records could carry; KA-2: and the names the signing steps are handed them under
+TOKEN_NAMES = ("ACTIONS_ID_TOKEN_REQUEST_TOKEN", "ACTIONS_ID_TOKEN_REQUEST_URL", "ACTIONS_RUNTIME_TOKEN",
+               "ACTIONS_RUNTIME_URL", "GH_TOKEN", "GITHUB_TOKEN", "SIGSTORE_ID_TOKEN", "AWS_WEB_IDENTITY_TOKEN_FILE",
+               "AWS_ROLE_ARN", "DOCKERHUB_USERNAME", "DOCKERHUB_TOKEN", "RELEASE_ROLE_ARN", "RELEASE_TOKEN_FILE")
 
 
-# ---- the names a record may carry (REQ-CHAIN-004-AC13 and AC15; REQ-CHAIN-005-AC7) ----------------------------------------------------------
-# A snapshot build (the proof workflows' mode) is signed by Witness like a release build, so the verifiers must tell them apart. Two rules, both made BEFORE any
-# certificate, signature or timestamp is looked at, and both early protection against honest confusion and lookalikes: the security boundary is the Build Config URI
-# pin of check_identity (the calling workflow must be release.yml at the tag).
+# ---- the names a record may carry (REQ-CHAIN-004-AC13 and AC15) -----------------------------------------------------
+# A snapshot build is signed by Witness like a release build, so the verifiers must tell them apart.
 SNAPSHOT_NAME = re.compile(r"snapshot-[a-z0-9_-]*")                    # exactly this is "a snapshot record"
 # the collection names a stage reads; other stages' records are not collections
 RELEASE_NAMES = {"build": ("apk", "build", "scanners"), "release": ("release-verify", "release-publish")}
-SNAPSHOT_VERSION_FILE = re.compile(r"fscache(-fips)?[-_]0\.0\.0[_-]")           # fscache-0.0.0_rc1-r0.apk, fscache_0.0.0-rc.1_linux_amd64.tar.gz; not 10.0.0 or 0.10.0
+# matches fscache-0.0.0_rc1-r0.apk; refuses 10.0.0 and 0.10.0
+SNAPSHOT_VERSION_FILE = re.compile(r"fscache(-fips)?[-_]0\.0\.0[_-]")
 
 
 def check_collection_name(stage, name):
-    """AC13, one rule: exactly snapshot-[a-z0-9_-]* is a snapshot record; any other name that is not a release name of this stage is refused by name."""
+    """AC13: a snapshot record, and a name that is not a release name of this stage, are refused by name."""
     if isinstance(name, str) and SNAPSHOT_NAME.fullmatch(name):
         refuse(stage, "snapshot record")
     allowed = RELEASE_NAMES.get(stage)
@@ -53,37 +50,29 @@ def check_collection_name(stage, name):
 
 
 def check_snapshot_version(stage, names):
-    """AC15: a record, or a digests.json, that names a file of the snapshot version 0.0.0 is refused, whatever it is called. Names only, never digest values."""
+    """AC15: no record or digests.json may name a file of the snapshot version 0.0.0. Names only, never digests."""
     if any(isinstance(n, str) and SNAPSHOT_VERSION_FILE.search(n) for n in names):
         refuse(stage, "snapshot version")
 
 
 def check_record_names(stage, payload):
-    """Called by the verifier for every record a stage reads: applies both rules to a Witness collection (a provenance statement is left alone)."""
+    """Applies both rules to a Witness collection a stage reads (a provenance statement is left alone)."""
     try:
         statement = strict_json(payload)
     except ValueError:
         return
-    if not isinstance(statement, dict) or statement.get("predicateType") != "https://witness.testifysec.com/attestation-collection/v0.1":
+    collection = "https://witness.testifysec.com/attestation-collection/v0.1"
+    if not isinstance(statement, dict) or statement.get("predicateType") != collection:
         return
     predicate = statement.get("predicate")
     check_collection_name(stage, predicate.get("name") if isinstance(predicate, dict) else None)
     subjects = statement.get("subject")
-    check_snapshot_version(stage, [s.get("name") for s in subjects if isinstance(s, dict)] if isinstance(subjects, list) else [])
-
-
-def check_digest_names(stage, path):
-    """AC15 for a digests.json: its keys (never its values) must not name a 0.0.0 file. An unreadable file is left to the schema check that follows."""
-    try:
-        with open(path, "rb") as f:
-            raw = f.read()
-    except OSError:
-        return
-    check_digest_bytes(stage, raw)
+    named = [s.get("name") for s in subjects if isinstance(s, dict)] if isinstance(subjects, list) else []
+    check_snapshot_version(stage, named)
 
 
 def check_digest_bytes(stage, raw):
-    """The same check on bytes already read, so a caller that hashes and parses the file reads it once."""
+    """AC15 for a digests.json: its keys (never its values) must not name a 0.0.0 file."""
     try:
         keys = list(strict_json(raw))
     except (ValueError, TypeError):
@@ -96,13 +85,8 @@ def usage(message):
     sys.exit(2)
 
 
-def sha256_file(path):
-    with open(path, "rb") as f:
-        return hashlib.sha256(f.read()).hexdigest()
-
-
 def read_collection(path):
-    """(collection name, product subjects) of a Witness record: a DSSE envelope whose payload is an in-toto Statement."""
+    """(collection name, product subjects) of a Witness record."""
     try:
         with open(path, "rb") as f:
             envelope = strict_json(f.read())
@@ -120,8 +104,8 @@ def product_hashes(subjects):
     products = {}
     for subject in subjects:
         name = subject.get("name", "")
-        if name.startswith(PRODUCT):
-            products.setdefault(name[len(PRODUCT):], []).append((subject.get("digest") or {}).get("sha256"))
+        if name.startswith(PRODUCT_PREFIX):
+            products.setdefault(name[len(PRODUCT_PREFIX):], []).append((subject.get("digest") or {}).get("sha256"))
     return products
 
 
@@ -138,37 +122,24 @@ def hidden_paths(root):
     return sorted(found)
 
 
-# ---- bind -------------------------------------------------------------------------------------------------------------------------
-BIND_STAGE = {"apk": "build"}     # --step -> the stage whose record it is
-
-
+# ---- bind ------------------------------------------------------------------------------------------------------
 def cmd_bind(a):
-    if a.step not in BIND_STAGE:
-        usage("--step must be one of %s" % ", ".join(BIND_STAGE))
     check_relative(a.dir, a.prefix)
-    stage = BIND_STAGE[a.step]
-    # The Witness move: the building jobs' own records are made with a throwaway key and are untrusted until Sign re-signs them. They are named
-    # *.local.json, and only --local reads one; without --local such a name is refused, and with --local any other name is, so neither form passes as the other.
-    if a.local != a.record.endswith(".local.json"):
-        refuse(stage, "record: " + ("%s is not a *.local.json (--local binds only the building job's untrusted local record)" % os.path.basename(a.record) if a.local
-                                    else "%s is an unsigned local record, not a trusted record (use bind --local)" % os.path.basename(a.record)))
+    stage = "build"
+    # The building jobs' own records are made with a throwaway key and are untrusted until Sign re-signs them. They are
+    # named *.local.json, and bind reads no other name.
+    if not a.record.endswith(".local.json"):
+        refuse(stage, "record: %s is not a *.local.json (bind reads only the building job's untrusted local record)"
+               % os.path.basename(a.record))
     name, subjects = read_collection(a.record)
     if name is None:
         refuse(stage, "record: not a DSSE envelope of a Witness collection")
-    if name != a.step:
+    if name != "apk":
         refuse(stage, "step: " + name)    # the record is for another step: name it
-    files, links = {}, []
-    for here, dirs, names in os.walk(a.dir):
-        for n in dirs + names:
-            path = os.path.join(here, n)
-            if os.path.islink(path):
-                links.append(a.prefix + "/" + os.path.relpath(path, a.dir))
-        for n in names:
-            path = os.path.join(here, n)
-            if not os.path.islink(path):
-                files[a.prefix + "/" + os.path.relpath(path, a.dir)] = sha256_file(path)
+    found, links = walk_without_links(a.dir)
     if links:
-        refuse(stage, "symlink: " + " ".join(sorted(links)))
+        refuse(stage, "symlink: " + " ".join(a.prefix + "/" + n for n in links))
+    files = {a.prefix + "/" + n: sha256_file(path) for n, path in found.items()}
     hidden = hidden_paths(a.dir)
     if hidden:
         refuse(stage, "hidden: " + " ".join(a.prefix + "/" + os.path.relpath(p, a.dir) for p in hidden))
@@ -181,7 +152,7 @@ def cmd_bind(a):
     print("ok")
 
 
-# ---- items-apk --------------------------------------------------------------------------------------------------------------------
+# ---- items-apk -------------------------------------------------------------------------------------------------
 def apk_output(result, command):
     """The stdout of a finished bin/apk-tool.py run; a failed run is a refusal."""
     if result.returncode:
@@ -190,9 +161,9 @@ def apk_output(result, command):
 
 
 def one_apk(out_dir, variant):
-    pattern = {"standard": r"fscache-[0-9][^/]*-r0\.apk", "fips": r"fscache-fips-[^/]*-r0\.apk",
-        "baselayout": r"fscache-baselayout-[0-9][^/]*-r0\.apk"}[variant]
-    found = [n for n in sorted(os.listdir(out_dir)) if re.fullmatch(pattern, n)]
+    pattern = {"standard": "fscache-[0-9]*-r0.apk", "fips": "fscache-fips-*-r0.apk",
+               "baselayout": "fscache-baselayout-[0-9]*-r0.apk"}[variant]
+    found = sorted(fnmatch.filter(os.listdir(out_dir), pattern))
     if len(found) != 1:
         refuse("build", "apk: expected exactly one %s apk in %s, found %d" % (variant, out_dir, len(found)))
     return os.path.join(out_dir, found[0])
@@ -205,7 +176,7 @@ def read_input(path):
 
 
 def apk_tool(*args):
-    """bin/apk-tool.py beside this file, run by the interpreter that runs this one, not by a path or a name the working directory decides."""
+    """bin/apk-tool.py beside this file, run by this interpreter, not by a name the working directory decides."""
     return subprocess.run([sys.executable, "-I", "-B", APK_TOOL, *args], capture_output=True)
 
 
@@ -224,7 +195,7 @@ def cmd_items_apk(a):
         items["binary-%s-%s" % (variant, arch)] = "sha256:" + hashlib.sha256(apk_output(binary, "cat")).hexdigest()
         items["modules-sbom-" + variant] = read_input("%s/fscache-modules%s.spdx.json" % (parent, suffix))
         items["inputs-manifest-" + variant] = read_input("%s/inputs-manifest%s.json" % (parent, suffix))
-    baselayout = one_apk(out_dir, "baselayout")      # assembled into the images only; not a release asset, so not in digests.json
+    baselayout = one_apk(out_dir, "baselayout")      # assembled into the images only, so not in digests.json
     digest = apk_tool("digest", baselayout)
     items["apk-baselayout-" + arch] = apk_output(digest, "digest").decode().strip()
     items["inputs-manifest-baselayout"] = read_input("%s/inputs-manifest-baselayout.json" % parent)
@@ -234,7 +205,7 @@ def cmd_items_apk(a):
         f.write("\n")
 
 
-# ---- items-merge ------------------------------------------------------------------------------------------------------------------
+# ---- items-merge -----------------------------------------------------------------------------------------------
 def committed_items():
     with open(ITEM_LIST) as f:
         return strict_json(f.read())
@@ -265,9 +236,9 @@ def read_bytes(directory, name, what=None):
 
 
 def check_layout(images_dir, image, digest):
-    """The image's OCI layout directory out/<image>/ (PROPOSED/UNVERIFIED, cache P5): oci-layout 1.0.0, an index.json with exactly ONE descriptor that
-    is the digest Build records, that blob a real OCI image index present and hashing to its name, and its linux/amd64 and linux/arm64 child manifests present
-    and hashing to theirs. Returns {arch: child digest}, which the caller binds to the sidecar. A docker-save tarball (manifest.json, no oci-layout) is not a layout:
+    """The image's OCI layout directory out/<image>/: oci-layout 1.0.0, an index.json with exactly one descriptor, the
+    digest Build records, that blob an OCI image index hashing to its name, and its linux/amd64 and linux/arm64 child
+    manifests present and hashing to theirs. Returns {arch: child digest}. A docker-save tarball is not a layout:
     pushing it changes the digest, pushing the layout directory does not."""
     root = os.path.join(images_dir, image)
     if os.path.islink(root) or not os.path.isdir(root):
@@ -277,7 +248,8 @@ def check_layout(images_dir, image, digest):
             if strict_json(f.read()) != {"imageLayoutVersion": "1.0.0"}:
                 raise ValueError
     except (OSError, ValueError):
-        refuse("build", "layout: %s has no oci-layout file of imageLayoutVersion 1.0.0 (a docker-save tarball is not a layout)" % image)
+        refuse("build", "layout: %s has no oci-layout file of imageLayoutVersion 1.0.0 (a docker-save tarball is not "
+                        "a layout)" % image)
     try:
         with open(os.path.join(root, "index.json"), "rb") as f:
             index = strict_json(f.read())
@@ -302,13 +274,14 @@ def check_layout(images_dir, image, digest):
         for m in platforms:
             p = m.get("platform") or {}
             if p.get("os") == "linux" and p.get("architecture") in ARCHES.values():
-                if p["architecture"] in found or not DIGEST.fullmatch(str(m.get("digest", ""))):
+                if p["architecture"] in found or not is_sha256_digest(str(m.get("digest", ""))):
                     raise ValueError
                 found[p["architecture"]] = m["digest"]
         if sorted(found) != sorted(ARCHES.values()):
             raise ValueError
     except (ValueError, KeyError, TypeError, AttributeError):
-        refuse("build", "layout: %s index blob is not an OCI image index with exactly one linux/amd64 and one linux/arm64 descriptor" % image)
+        refuse("build", "layout: %s index blob is not an OCI image index with exactly one linux/amd64 and one "
+                        "linux/arm64 descriptor" % image)
     for arch, dg in sorted(found.items()):
         blob_bytes(dg, "%s manifest" % arch)
     return found
@@ -318,24 +291,27 @@ def image_items(images_dir):
     items = {}
     for image in IMAGES:
         items["image-" + image] = read_bytes(images_dir, image + ".digest").decode().strip()
-        if not DIGEST.fullmatch(items["image-" + image]):
+        if not is_sha256_digest(items["image-" + image]):
             refuse("build", "layout: %s.digest is not a sha256 digest" % image)
         in_index = check_layout(images_dir, image, items["image-" + image])
         seen = {}
         for line in read_bytes(images_dir, image + ".manifests").decode().split("\n"):
             if line.strip():
                 parts = line.split()
-                # exactly one `<arch> sha256:<hex>` line per architecture, arch amd64 or arm64: a repeated line would silently overwrite the first digest
-                if len(parts) != 2 or parts[0] not in ARCHES.values() or parts[0] in seen or not DIGEST.fullmatch(parts[1]):
+                # exactly one `<arch> sha256:<hex>` line per architecture: a repeat would overwrite the first
+                if (len(parts) != 2 or parts[0] not in ARCHES.values() or parts[0] in seen
+                        or not is_sha256_digest(parts[1])):
                     refuse("build", "manifests: malformed, unknown or repeated line in %s.manifests" % image)
                 seen[parts[0]] = parts[1]
         if sorted(seen) != sorted(ARCHES.values()):
             refuse("build", "manifests: an architecture is missing in %s.manifests" % image)
         if seen != in_index:
-            refuse("build", "layout: %s sidecar %s.manifests does not name the platform descriptors of the image index" % (image, image))
+            refuse("build", "layout: %s sidecar %s.manifests does not name the platform descriptors of the image index"
+                   % (image, image))
         for arch, digest in seen.items():
             items["image-%s-manifest-%s" % (image, arch)] = digest
-        items["lock-" + image] = "sha256:" + hashlib.sha256(read_bytes(images_dir, image + ".full.lock.json")).hexdigest()
+        lock = read_bytes(images_dir, image + ".full.lock.json")
+        items["lock-" + image] = "sha256:" + hashlib.sha256(lock).hexdigest()
         for arch in ARCHES.values():
             sbom = read_bytes(images_dir, "%s-sbom/%s.spdx.json" % (image, arch))
             items["sbom-%s-%s" % (image, arch)] = "sha256:" + hashlib.sha256(sbom).hexdigest()
@@ -343,7 +319,7 @@ def image_items(images_dir):
 
 
 def archive_items(archives_dir, version):
-    """The four Linux archives under the release archive names (PROPOSED): fscache_VER_linux_ARCH.tar.gz, fscache-fips_VER_linux_ARCH.tar.gz."""
+    """The four Linux archives under the release archive names."""
     items = {}
     for arch in ARCHES.values():
         for item, file in (("archive-linux-" + arch, "fscache_%s_linux_%s.tar.gz" % (version, arch)),
@@ -354,21 +330,17 @@ def archive_items(archives_dir, version):
 
 def archive_checksums(archive_dir):
     """sha256 of the sorted `<sha256>  <path>` lines of every file of the pinned upstream archive directory."""
-    lines, links = [], []
-    for here, dirs, names in os.walk(archive_dir):
-        links += [os.path.join(here, n) for n in dirs + names if os.path.islink(os.path.join(here, n))]
-        for n in names:
-            path = os.path.join(here, n)
-            if not os.path.islink(path):
-                lines.append("%s  %s" % (sha256_file(path), os.path.relpath(path, archive_dir)))
+    files, links = walk_without_links(archive_dir)
     if links:
-        refuse("build", "symlink: " + " ".join(sorted(links)))
+        refuse("build", "symlink: " + " ".join(os.path.join(archive_dir, n) for n in links))
+    lines = ["%s  %s" % (sha256_file(path), name) for name, path in files.items()]
     return "sha256:" + hashlib.sha256("\n".join(sorted(lines)).encode()).hexdigest()
 
 
 def digests_of(items):
-    """digests.json (PR 1's schema): the two images, the four apks named by amd64/arm64, the four archives; each equal to its item."""
-    digests = {k: v for k, v in items.items() if k in ("image-production", "image-fips") or k.startswith(("archive-linux", "archive-fips-linux"))}
+    """digests.json: the two images, the four apks named by amd64/arm64, the four archives."""
+    digests = {k: v for k, v in items.items()
+               if k in ("image-production", "image-fips") or k.startswith(("archive-linux", "archive-fips-linux"))}
     for variant in ("standard", "fips"):
         for arch, short in ARCHES.items():
             digests["apk-%s-%s" % (variant, short)] = items["apk-%s-%s" % (variant, arch)]
@@ -390,19 +362,16 @@ def cmd_items_merge(a):
         json.dump(items, f, sort_keys=True, indent=1)
         f.write("\n")
     if a.digests:
-        # compact, sorted, no trailing newline: these are the bytes `jq -c .` and a command substitution carry to Sign, which writes them with printf '%s' and
-        # compares their sha256 with the product hash of THIS file in the signed record (Codex B r2 B1); any other layout makes Sign refuse every release
+        # compact, sorted, no trailing newline: Sign compares these bytes' sha256 with the product hash of this file
+        # in the signed record, so any other layout makes Sign refuse every release
         with open(a.digests, "w") as f:
             json.dump(digests_of(items), f, sort_keys=True, separators=(",", ":"))
 
 
-# ---- record-env -------------------------------------------------------------------------------------------------------------------
-ENV_ATTESTOR = "https://witness.dev/attestations/environment/v0.1"
-
-
+# ---- record-env ------------------------------------------------------------------------------------------------
 def env_values(payload):
-    """The values of the variables the environment attestor recorded, one per line ("" when the payload is a statement that holds
-    none; a payload that is not strict JSON raises ValueError): an arn:aws: value is refused there only, since a KMS-signed record may carry its own key ARN elsewhere."""
+    """The values of the variables the environment attestor recorded, one per line. An arn:aws: value is refused there
+    only, since a KMS-signed record may carry its own key ARN elsewhere."""
     stmt = strict_json(payload)
     pred = stmt.get("predicate") if isinstance(stmt, dict) else None
     atts = pred.get("attestations") if isinstance(pred, dict) else None
@@ -416,25 +385,28 @@ def env_values(payload):
 
 
 def check_record_env(stage, envelope, payload):
-    """AC8 on an already-read record (REQ-CHAIN-004-AC8): no ACTIONS_ID_TOKEN_REQUEST_* name (the whole prefix), runtime-token name, GH_TOKEN or GITHUB_TOKEN (and the other TOKEN_NAMES), no arn:aws: value among the recorded environment's variables, no compact JWT
-    and no GitHub token value anywhere in the envelope or the decoded payload. The verifiers call it for every verified Witness collection, naming the record's own stage."""
+    """REQ-CHAIN-004-AC8 on an already-read record: no token variable name, no arn:aws: value among the recorded
+    variables, and no token value or private key anywhere in the envelope or the decoded payload."""
     text = json.dumps(envelope) + "\n" + payload.decode("utf-8", "replace")
-    found = sorted(set(re.findall(r"ACTIONS_ID_TOKEN_REQUEST_[A-Za-z0-9_]*|ACTIONS_RUNTIME_[A-Za-z0-9_]*", text)) | {n for n in TOKEN_NAMES if n in text})
+    found = set(re.findall(r"ACTIONS_ID_TOKEN_REQUEST_[A-Za-z0-9_]*|ACTIONS_RUNTIME_[A-Za-z0-9_]*", text))
+    # matches ACTIONS_RUNTIME_TOKEN; refuses ACTIONS_RESULTS_URL
+    found = sorted(found | {n for n in TOKEN_NAMES if n in text})
     if found:
         refuse(stage, "env: the record names " + " ".join(found))
-    if re.search(r"eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]*", text):
+    if re.search(r"eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]*", text):  # eyJzdWJqZWN0.eyJ0eXAi.x, not eyJ
         refuse(stage, "env: the record holds a compact JWT")
-    if re.search(r"\b(?:gh[pousr]_|github_pat_)[A-Za-z0-9_]{20,}", text):
+    if re.search(r"\b(?:gh[pousr]_|github_pat_)[A-Za-z0-9_]{20,}", text):  # ghs_ and 20 more; not ghs_short
         refuse(stage, "env: the record holds a GitHub token")
     try:
         values = env_values(payload)
     except ValueError:
         refuse(stage, "env: the DSSE payload is not strict JSON")
-    if re.search(r"\barn:aws[a-z-]*:", values):
+    if re.search(r"\barn:aws[a-z-]*:", values):  # arn:aws-cn:; not barn:aws:
         refuse(stage, "env: the recorded environment holds an arn:aws: value (the signing role is not recorded)")
-    if re.search(r"\bdckr_pat_[A-Za-z0-9_-]{20,}", text):
+    if re.search(r"\bdckr_pat_[A-Za-z0-9_-]{20,}", text):  # dckr_pat_ and 20; not dckr_pat_x
         refuse(stage, "env: the record holds a Docker Hub token")
-    if re.search(r"-----BEGIN [A-Z ]*PRIVATE KEY-----", text.replace("\\n", "\n")):
+    pem = text.replace("\\n", "\n")
+    if re.search(r"-----BEGIN [A-Z ]*PRIVATE KEY-----", pem):  # BEGIN EC PRIVATE KEY, not PUBLIC KEY
         refuse(stage, "env: the record holds a private key block")
 
 
@@ -457,19 +429,17 @@ def cmd_record_env(a):
     predicate = statement.get("predicate") if isinstance(statement, dict) else None
     name = predicate.get("name") if isinstance(predicate, dict) else None
     if isinstance(name, str) and SNAPSHOT_NAME.fullmatch(name):
-        refuse("build", "snapshot record")          # nothing can token-check a snapshot record; nothing consumes one (REQ-CHAIN-004-AC13)
+        refuse("build", "snapshot record")          # nothing consumes one (REQ-CHAIN-004-AC13)
     check_record_env("build", envelope, payload)
     print("ok")
 
 
-# ---- the command line -------------------------------------------------------------------------------------------------------------
+# ---- the command line ------------------------------------------------------------------------------------------
 def add_parsers(sub):
     b = sub.add_parser("bind")
-    b.add_argument("--step", required=True)
     b.add_argument("--record", required=True)
     b.add_argument("--dir", required=True)
     b.add_argument("--as", dest="prefix", required=True)
-    b.add_argument("--local", action="store_true")
     i = sub.add_parser("items-apk")
     i.add_argument("--out-dir", required=True)
     i.add_argument("--result", required=True)

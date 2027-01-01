@@ -6,19 +6,27 @@ package, CGO_ENABLED and GOFIPS140 come from the two build recipes, because a pa
 decoy main package; a go.mod `ignore` directive hides packages from `./...`, so it is refused. The amd64 `./...`
 stream is written to DIR/govulncheck.json. Exit 0 only when no finding reaches a called symbol; 1 on any other
 outcome; 2 on usage."""
-import json, os, re, shutil, subprocess, sys
+import argparse, importlib.util, json, os, re, shutil, subprocess, sys, yaml
 
 DB = "https://vuln.go.dev"
+
+
+def _load_vp():
+    """bin/vendor-provenance.py beside this file, for its JSON stream reader, so that a scan that passes here is not
+    refused when the release reads it for its evidence"""
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "vendor-provenance.py")
+    spec = importlib.util.spec_from_file_location("vendor_provenance", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+vp = _load_vp()
 
 
 def fail(msg):
     print("check-govulncheck: " + msg, file=sys.stderr)
     sys.exit(1)
-
-
-def usage():
-    print("usage: check-govulncheck.py --scanners FILE --out DIR", file=sys.stderr)
-    sys.exit(2)
 
 
 def pinned_env():
@@ -31,49 +39,59 @@ def pinned_env():
     return tool_env
 
 
-def messages(raw):
-    """The JSON values of the stream, or None when it is not a sequence of JSON values."""
-    dec, i, out = json.JSONDecoder(), 0, []
-    while True:
-        while i < len(raw) and raw[i].isspace():
-            i += 1
-        if i >= len(raw):
-            return out
-        try:
-            v, i = dec.raw_decode(raw, i)
-        except ValueError:
-            return None
-        out.append(v)
-
-
 # matches "go build -trimpath -o ${{targets.destdir}}/usr/bin/fscache ./cmd/fscache"; refuses "go build ./cmd/fscache"
 BUILD_LINE = re.compile(
     r"go build -trimpath -o \$\{\{targets\.destdir\}\}/usr/bin/fscache (\./[A-Za-z0-9_][A-Za-z0-9_./-]*)")
-CGO_LINES = ('    CGO_ENABLED: "0"', '    CGO_ENABLED: "1"')
-# matches "      export GOFIPS140=v2.3.4"; refuses "      export GOFIPS140="
-GOFIPS_LINE = re.compile(r"      export GOFIPS140=([A-Za-z0-9.-]+)")
+# matches "export GOFIPS140=v2.3.4"; refuses "export GOFIPS140="
+GOFIPS_LINE = re.compile(r"export GOFIPS140=([A-Za-z0-9.-]+)")
+
+
+class RecipeLoader(yaml.SafeLoader):
+    """safe_load keeps the last of two equal keys, so a second CGO_ENABLED would pass unseen"""
+    def construct_mapping(self, node, deep=False):
+        keys = [k.value for k, _ in node.value]
+        if len(set(keys)) != len(keys):
+            raise yaml.YAMLError("a mapping holds a key twice")
+        return super().construct_mapping(node, deep)
+
+
+def run_lines(node):
+    """the lines of every `runs` script anywhere in the recipe, without their indentation"""
+    if isinstance(node, dict):
+        for key, value in node.items():
+            if key == "runs" and isinstance(value, str):
+                yield from (line.strip() for line in value.splitlines())
+            else:
+                yield from run_lines(value)
+    elif isinstance(node, list):
+        for item in node:
+            yield from run_lines(item)
 
 
 def read_recipe(rec):
-    """(the package path, CGO_ENABLED, GOFIPS140 or None) of one recipe: its one `go build` line, its one CGO_ENABLED
-    line and its `export GOFIPS140=` line if it has one. The rest of the template is guarded by the recipe generator's
-    check."""
+    """(the package path, CGO_ENABLED, GOFIPS140 or None) of one recipe: its one `go build` line, the CGO_ENABLED of its
+    build environment and its `export GOFIPS140=` line if it has one. The rest of the template is guarded by the recipe
+    generator's check."""
     try:
-        lines = open(rec).read().splitlines()
-    except OSError:
-        fail("the build recipe %s cannot be read: the shipped main package is not known" % rec)
-    builds = [l.strip() for l in lines if l.strip().startswith("go build")]
-    cgos = [l[-2] for l in lines if l in CGO_LINES]
-    fips = [m.group(1) for m in map(GOFIPS_LINE.fullmatch, lines) if m]
+        with open(rec) as fh:
+            doc = yaml.load(fh, Loader=RecipeLoader)
+        cgo = doc["environment"]["environment"]["CGO_ENABLED"]
+    except (OSError, yaml.YAMLError, KeyError, TypeError):
+        fail("the build recipe %s cannot be read, or has no environment.environment.CGO_ENABLED: the shipped main "
+             "package is not known" % rec)
+    lines = list(run_lines(doc))
+    builds = [l for l in lines if l.startswith("go build")]
+    exports = [l for l in lines if l.startswith("export GOFIPS140")]
+    fips = [m.group(1) for m in map(GOFIPS_LINE.fullmatch, exports) if m]
     build = BUILD_LINE.fullmatch(builds[0]) if len(builds) == 1 else None
     if not build or ".." in build.group(1):
         fail("%s holds %d `go build` lines and not exactly one of the form the build uses: the shipped main package "
              "is not known" % (rec, len(builds)))
-    if len(cgos) != 1:
-        fail('%s must set CGO_ENABLED to "0" or "1" exactly once' % rec)
-    if len(fips) > 1 or any(l.strip().startswith("export GOFIPS140") for l in lines) != bool(fips):
+    if cgo not in ("0", "1"):
+        fail('%s must set CGO_ENABLED to "0" or "1"' % rec)
+    if len(exports) > 1 or len(exports) != len(fips):
         fail("%s must hold at most one `export GOFIPS140=<module>` line, of a plain value" % rec)
-    return build.group(1), cgos[0], fips[0] if fips else None
+    return build.group(1), cgo, fips[0] if fips else None
 
 
 def recipe_facts():
@@ -124,31 +142,27 @@ def run_one(tool, tool_env, goarch, cgo, target, fips=None):
         sys.stderr.write(r.stderr.decode("utf-8", "replace")[:2000])
         fail("govulncheck could not run on linux/%s %s%s (exit %d): nothing is clean behind a scan that did not run"
              % (goarch, target, " (FIPS)" if fips else "", r.returncode))
-    msgs = messages(r.stdout.decode("utf-8", "replace"))
-    cfg = [m["config"] for m in (msgs or []) if isinstance(m, dict) and isinstance(m.get("config"), dict)]
+    try:
+        msgs, why = vp.load_json_stream(r.stdout, "the stream"), "no config message of scanner govulncheck"
+    except vp.Refused as e:
+        msgs, why = [], str(e)
+    cfg = [m["config"] for m in msgs if isinstance(m.get("config"), dict)]
     if len(cfg) != 1 or cfg[0].get("scanner_name") != "govulncheck" or cfg[0].get("db") != DB:
-        fail("the output of linux/%s %s%s is not a govulncheck run on %s (no config message of scanner govulncheck): "
-             "it did not run" % (goarch, target, " (FIPS)" if fips else "", DB))
-    finds = [m["finding"] for m in msgs if isinstance(m, dict) and isinstance(m.get("finding"), dict)]
+        fail("the output of linux/%s %s%s is not a govulncheck run on %s (%s): it did not run"
+             % (goarch, target, " (FIPS)" if fips else "", DB, why))
+    finds = [m["finding"] for m in msgs if isinstance(m.get("finding"), dict)]
     called = sorted({f.get("osv", "?") for f in finds if (f.get("trace") or [{}])[0].get("function")})
     return r.stdout, called, len({f.get("osv") for f in finds})
 
 
 def main(argv):
-    lst = out = None
-    a = argv[1:]
-    while a:
-        if len(a) < 2:
-            usage()
-        if a[0] == "--scanners":
-            lst = a[1]
-        elif a[0] == "--out":
-            out = a[1]
-        else:
-            usage()
-        a = a[2:]
+    parser = argparse.ArgumentParser(prog="check-govulncheck.py", allow_abbrev=False)
+    parser.add_argument("--scanners", required=True)
+    parser.add_argument("--out", required=True)
+    args = parser.parse_args(argv[1:])
+    lst, out = args.scanners, args.out
     if not lst or not out:
-        usage()
+        parser.error("--scanners and --out each need a value")
     try:
         listed = json.load(open(lst)).get("source_scanners")
     except (OSError, ValueError, AttributeError):

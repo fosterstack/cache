@@ -40,6 +40,8 @@ jobs:
           ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
+      - name: skopeo is on the runner image
+        run: command -v skopeo
 
       - name: name the candidate CI built for this commit
         id: plan
@@ -48,7 +50,8 @@ jobs:
           REF: ${{ github.ref }}
           COMMIT: ${{ github.sha }}
           GH_TOKEN: ${{ github.token }}
-        run: bash bin/promote-plan.sh
+        run: |
+          bash bin/promote-plan.sh
 
       # ubuntu-24.04 image 20261129.29.1, read 2026-12-12: Skopeo 1.13.3, no crane; skopeo drops artifactType
       - name: take both candidates, by their digests, as the layouts bin/check-acceptance.sh reads
@@ -163,6 +166,8 @@ jobs:
           ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
+      - name: skopeo is on the runner image
+        run: command -v skopeo
 
       # ubuntu-24.04 image 20261129.29.1, read 2026-12-12: Skopeo 1.13.3, no crane; skopeo drops artifactType
       - name: put the candidate, by its digest, in the registry on this runner
@@ -255,7 +260,6 @@ jobs:
     runs-on: ubuntu-24.04
     environment: agent
     permissions:
-      actions: read
       contents: write
       packages: write
     steps:
@@ -267,6 +271,8 @@ jobs:
           private-key: ${{ secrets.AUDITOR_APP_PRIVATE_KEY }}
           repositories: cache
           permission-pull-requests: write
+      - name: skopeo is on the runner image
+        run: command -v skopeo
 
       - name: open the pull request from the release branch into main
         env:
@@ -286,9 +292,13 @@ jobs:
               --title "Release ${RELEASE#release/}" --body-file body.md
           fi
 
-      # Kept: the commits of develop's head, of each release and hotfix branch, and of every Promote run still going:
-      # a release waits for his tag, a hotfix compares its rebuild, a run in flight tests.
-      - name: delete the CI tags and candidate packages of every commit but the kept ones
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: delete the CI tags and candidate packages of the branch's older commits
         env:
           REPO: ${{ github.repository }}
           GH_TOKEN: ${{ github.token }}
@@ -296,49 +306,35 @@ jobs:
           set -euo pipefail
           package=orgs/fosterstack/packages/container/cache-candidates/versions
           registry=ghcr.io/fosterstack/cache-candidates
-          tags=$(gh api --paginate "repos/${REPO}/git/matching-refs/tags" --jq '.[].ref | ltrimstr("refs/tags/")')
+          # a CI tag is X.Y.Z-g<start of its commit>; release tags start with v
+          tags=$(git tag --merged "$GITHUB_SHA" --no-contains "$GITHUB_SHA" --list '[0-9]*.[0-9]*.[0-9]*-g*')
           versions=$(gh api --paginate "$package" \
             --jq '.[] | [.id, .name, (.metadata.container.tags | join(" "))] | @tsv')
-          # the commits to keep are read last: a push or a run that starts during the cleanup counts by now
-          develop=$(gh api "repos/${REPO}/git/ref/heads/develop" --jq .object.sha)
-          release=$(gh api --paginate "repos/${REPO}/git/matching-refs/heads/release/" --jq '.[].object.sha')
-          hotfix=$(gh api --paginate "repos/${REPO}/git/matching-refs/heads/hotfix/" --jq '.[].object.sha')
-          running=$(gh api --paginate "repos/${REPO}/actions/workflows/promote.yml/runs" \
-            --jq '.workflow_runs[] | select(.status != "completed") | .head_sha')
-          kept() {
-            local sha
-            for sha in $develop $release $hotfix $running; do [[ $sha == "$1"* ]] && return 0; done
-            return 1
-          }
-          # a CI tag is X.Y.Z-g<start of its commit>, with -fips on the second image; release tags start with v
-          goes() {
-            local t=${1%-fips}
-            case $t in [0-9]*.[0-9]*.[0-9]*-g[0-9a-f]*) ! kept "${t##*-g}" ;; *) return 1 ;; esac
-          }
           # the per-platform manifests of an image index are untagged versions of their own
           children() {
             skopeo inspect --raw --creds "${GITHUB_ACTOR}:${GH_TOKEN}" "docker://${registry}@$1" |
               jq -r '.manifests[]?.digest'
           }
-          # safe: the platform manifests a kept index names; doomed: the tagged versions that go
-          safe="" doomed=""
+          kept_digests="" versions_to_delete=""
           while IFS=$'\t' read -r id name vtags; do
             [ -n "$vtags" ] || continue
             go=1
-            for t in $vtags; do goes "$t" || go=0; done
-            if [ $go = 1 ]; then doomed+="${id} ${name}"$'\n'; else safe+="$(children "$name")"$'\n'; fi
+            for t in $vtags; do grep -qxF "${t%-fips}" <<<"$tags" || go=0; done
+            if [ $go = 1 ]; then
+              versions_to_delete+="${id} ${name}"$'\n'
+            else
+              kept_digests+="$(children "$name")"$'\n'
+            fi
           done <<<"$versions"
           while read -r id name; do
             [ -n "$id" ] || continue
             kids=$(children "$name")
             for c in $kids; do
-              grep -qxF "$c" <<<"$safe" && continue
+              grep -qxF "$c" <<<"$kept_digests" && continue
               child=$(awk -F'\t' -v n="$c" '$2 == n && $3 == "" { print $1 }' <<<"$versions")
               [ -z "$child" ] || gh api -X DELETE "${package}/${child}"
-              safe+="${c}"$'\n'
+              kept_digests+="${c}"$'\n'
             done
             gh api -X DELETE "${package}/${id}"
-          done <<<"$doomed"
-          for t in $tags; do
-            if goes "$t"; then gh api -X DELETE "repos/${REPO}/git/refs/tags/${t}"; fi
-          done
+          done <<<"$versions_to_delete"
+          for t in $tags; do gh api -X DELETE "repos/${REPO}/git/refs/tags/${t}"; done

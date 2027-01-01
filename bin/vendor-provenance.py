@@ -1,19 +1,21 @@
 #!/usr/bin/env python3
-"""Dependency provenance for the vendored tree (REQ-VEND-001): check and build dependency-provenance.json, and write the evidence file
-the release assembles.
+"""Dependency provenance for the vendored tree (REQ-VEND-001): check and build dependency-provenance.json, and write
+the evidence file the release assembles.
 
   vendor-provenance.py check    --vendor-dir DIR --go-sum FILE --provenance FILE
-  vendor-provenance.py build    --vendor-dir DIR --go-sum FILE --sumdb-record FILE --origins FILE --licenses FILE [--recorded-origins FILE] --out FILE
+  vendor-provenance.py build    --vendor-dir DIR --go-sum FILE --sumdb-record FILE --origins FILE --licenses FILE
+                                [--recorded-origins FILE] --out FILE
   vendor-provenance.py evidence --out DIR --provenance FILE --govulncheck FILE --date EPOCH
 
-Run from the repository root. Every input is a file; nothing here reaches the network, reads the environment, runs another program or
-signs anything (the release job signs vendor-evidence.json afterwards). The records `build` reads (the checksum-log record, the origins,
-the reviewed licenses file) are produced by a separate CI step; the licence id comes from the committed, reviewed licenses file. A module
-the module cache has no Origin for takes its origin from the committed, reviewed --recorded-origins file (test-evidence/dependency-origins.yaml,
-JSON text: one entry per such module with module, version, url, commit and the command that produced it); an entry for any other module is refused.
-Exit codes: 0 done | 2 refused (a bad argument, an unreadable or malformed input, a gap in the records; naming the cause) | 1 internal.
-check and build write nothing on a refusal; evidence writes nothing, not even its directory, on a refusal.
+Run from the repository root. Every input is a file; nothing here reaches the network, reads the environment, runs
+another program or signs anything. The records `build` reads are made on a dependency bump, by hand, with
+vendor-provenance-records.py; the licence id comes from the committed, reviewed licenses file. A module the module cache
+has no Origin for takes its origin from the committed, reviewed --recorded-origins file
+(test-evidence/dependency-origins.yaml, JSON text); an entry for any other module is refused.
+Exit codes: 0 done | 2 refused (naming the cause) | 1 internal.
+A refusal writes nothing.
 """
+import base64
 import datetime
 import hashlib
 import json
@@ -26,12 +28,10 @@ SCHEMA = "fosterstack/dependency-provenance/v1"
 EVIDENCE_SCHEMA = "fosterstack/vendor-evidence/v1"
 MAX_BYTES = 16 * 1024 * 1024
 MAX_EPOCH = 253402300799
-H1 = re.compile(r"h1:[A-Za-z0-9+/]{43}=")
-# the three Go pseudo-version forms, whole-string (cmd/go's pseudoVersionRE): vX.0.0-TS-REV, vX.Y.Z-0.TS-REV and vX.Y.Z-pre.0.TS-REV, each with an
-# optional +incompatible; REV is the 12-hex commit prefix. A tagged prerelease that merely ends in TS-REV (vX.Y.Z-rc.TS-REV) is a tag.
-PSEUDO = re.compile(r"^v[0-9]+\.(?:0\.0-|[0-9]+\.[0-9]+-(?:[^+]*\.)?0\.)(?P<ts>[0-9]{14})-(?P<rev>[0-9a-f]{12})(?:\+incompatible)?$")
-COMMIT = re.compile(r"[0-9a-f]{40}")
-EPOCH = re.compile(r"0|[1-9][0-9]*")
+# the three Go pseudo-version forms (cmd/go's pseudoVersionRE): vX.0.0-TS-REV, vX.Y.Z-0.TS-REV, vX.Y.Z-pre.0.TS-REV,
+# each may end +incompatible; REV is 12 hex of the commit. A tag that only ends in TS-REV (vX.Y.Z-rc.TS-REV) is a tag.
+PSEUDO = re.compile(r"^v[0-9]+\.(?:0\.0-|[0-9]+\.[0-9]+-(?:[^+]*\.)?0\.)"
+                    r"(?P<ts>[0-9]{14})-(?P<rev>[0-9a-f]{12})(?:\+incompatible)?$")
 MODULE_KEYS = {"path", "version", "go_sum_hash", "checksum_log", "origin", "license"}
 
 
@@ -41,6 +41,21 @@ class Refused(Exception):
 
 def refuse(msg):
     raise Refused(msg)
+
+
+def is_h1(value):
+    try:
+        return value.startswith("h1:") and len(base64.b64decode(value[3:], validate=True)) == 32
+    except ValueError:
+        return False
+
+
+def is_commit(value):
+    return len(value) == 40 and set(value) <= set("0123456789abcdef")
+
+
+def is_https(url):
+    return url.startswith("https://") and len(url) > len("https://")
 
 
 def read_regular(path, what):
@@ -80,14 +95,14 @@ def load_json(raw, what):
 
 
 def load_json_stream(raw, what):
-    """govulncheck -json writes a stream of JSON objects, one message after another; every message must be an object, none may be cut short,
-    and no non-JSON constant is read (the original bytes, not this reading, are what the evidence hashes)"""
+    """the messages of a stream of JSON objects, as `govulncheck -json` and `go mod download -json` write it; refused:
+    a message that is cut short or not an object, a repeated key, a non-JSON constant, or no message at all"""
     try:
         text = raw.decode("utf-8")
     except UnicodeDecodeError as e:
         refuse("%s is not valid UTF-8: %s" % (what, e))
     dec = json.JSONDecoder(object_pairs_hook=_no_dup, parse_constant=_no_constant)
-    pos, n, count = 0, len(text), 0
+    pos, n, messages = 0, len(text), []
     while True:
         while pos < n and text[pos] in " \t\r\n":
             pos += 1
@@ -98,11 +113,11 @@ def load_json_stream(raw, what):
         except ValueError as e:
             refuse("%s is not a stream of JSON messages: %s" % (what, e))
         if not isinstance(val, dict):
-            refuse("%s: message %d is not a JSON object" % (what, count + 1))
-        count += 1
-    if count == 0:
+            refuse("%s: message %d is not a JSON object" % (what, len(messages) + 1))
+        messages.append(val)
+    if not messages:
         refuse("%s holds no JSON message" % what)
-    return count
+    return messages
 
 
 def parse_args(argv, flags, optional=()):
@@ -168,7 +183,7 @@ def module_gap(m, where):
     for k in ("path", "version", "go_sum_hash", "license"):
         if not isinstance(m[k], str) or not m[k]:
             return "%s: %s is empty" % (where, k)
-    if not H1.fullmatch(m["go_sum_hash"]):
+    if not is_h1(m["go_sum_hash"]):
         return "%s: go_sum_hash is not an h1: hash" % where
     log = m["checksum_log"]
     if not isinstance(log, dict) or set(log) != {"included", "log"} or log["included"] is not True \
@@ -178,10 +193,11 @@ def module_gap(m, where):
     pseudo = bool(PSEUDO.search(m["version"]))
     want = {"url", "commit"} if pseudo else {"url", "tag"}
     if not isinstance(o, dict) or set(o) != want:
-        return "%s: origin must hold exactly %s for a %s" % (where, sorted(want), "pseudo-version" if pseudo else "tagged version")
-    if not isinstance(o["url"], str) or not o["url"].startswith("https://") or len(o["url"]) <= len("https://"):
+        kind = "pseudo-version" if pseudo else "tagged version"
+        return "%s: origin must hold exactly %s for a %s" % (where, sorted(want), kind)
+    if not isinstance(o["url"], str) or not is_https(o["url"]):
         return "%s: the origin url is not an https address" % where
-    if pseudo and not (isinstance(o["commit"], str) and COMMIT.fullmatch(o["commit"])):
+    if pseudo and not (isinstance(o["commit"], str) and is_commit(o["commit"])):
         return "%s: the origin commit is not 40 hex characters" % where
     if not pseudo and not (isinstance(o["tag"], str) and o["tag"]):
         return "%s: the origin tag is empty" % where
@@ -226,8 +242,9 @@ def cmd_check(argv):
 
 
 def recorded_origins(path, want, origins):
-    """{module@version: origin} from the reviewed file; refused: a malformed entry, an entry for a module that is not in the build list or
-    that the module cache has an Origin for, a commit that is not 40 hex or does not start with the pseudo-version's hash"""
+    """{module@version: origin} from the reviewed file; refused: a malformed entry, an entry for a module that is not in
+    the build list or that the module cache has an Origin for, a commit that is not 40 hex or does not start with the
+    pseudo-version's hash"""
     doc = load_json(read_regular(path, "recorded origins"), "recorded origins")
     if not isinstance(doc, list):
         refuse("recorded origins is not a list of entries")
@@ -235,7 +252,8 @@ def recorded_origins(path, want, origins):
     for i, e in enumerate(doc):
         where = "recorded origins[%d]" % i
         if not isinstance(e, dict) or set(e) != {"module", "version", "url", "commit", "command"}:
-            refuse("%s (%s): not exactly the fields module, version, url, commit, command" % (where, e.get("module") if isinstance(e, dict) else "?"))
+            module = e.get("module") if isinstance(e, dict) else "?"
+            refuse("%s (%s): not exactly the fields module, version, url, commit, command" % (where, module))
         mod, ver = e["module"], e["version"]
         name = "%s %s" % (mod, ver)
         for k in ("module", "version", "url", "commit", "command"):
@@ -247,20 +265,23 @@ def recorded_origins(path, want, origins):
         if (mod, ver) not in want:
             refuse("module %s is recorded but is not in the build list (vendor/modules.txt)" % name)
         if key in origins:
-            refuse("module %s is recorded but the module cache has an Origin for it: only a module without one is filled from the file" % name)
-        if not e["url"].startswith("https://") or len(e["url"]) <= len("https://"):
+            refuse("module %s is recorded but the module cache has an Origin for it: "
+                   "only a module without one is filled from the file" % name)
+        if not is_https(e["url"]):
             refuse("module %s: the recorded url is not an https address" % name)
-        if not COMMIT.fullmatch(e["commit"]):
+        if not is_commit(e["commit"]):
             refuse("module %s: the recorded commit is not 40 hex characters" % name)
         m = PSEUDO.search(ver)
         if m and not e["commit"].startswith(m.group("rev")):
-            refuse("module %s: the recorded commit does not match the pseudo-version's hash prefix %s" % (name, m.group("rev")))
+            refuse("module %s: the recorded commit does not match the pseudo-version's hash prefix %s"
+                   % (name, m.group("rev")))
         out[key] = {"url": e["url"], "commit": e["commit"]} if m else {"url": e["url"], "tag": ver}
     return out
 
 
 def cmd_build(argv):
-    a = parse_args(argv, ["--vendor-dir", "--go-sum", "--sumdb-record", "--origins", "--licenses", "--out"], ["--recorded-origins"])
+    required = ["--vendor-dir", "--go-sum", "--sumdb-record", "--origins", "--licenses", "--out"]
+    a = parse_args(argv, required, ["--recorded-origins"])
     want = modules_txt(a["--vendor-dir"])
     sums = go_sum(a["--go-sum"])
     sumdb = load_json(read_regular(a["--sumdb-record"], "sumdb record"), "sumdb record")
@@ -287,8 +308,8 @@ def cmd_build(argv):
         if not isinstance(org, dict):
             refuse("module %s: no origin" % key)
         lic = licenses.get(key)
-        entry = {"path": p, "version": v, "go_sum_hash": h, "checksum_log": {"included": True, "log": rec["log"]},
-                 "origin": org, "license": lic if isinstance(lic, str) else ""}
+        entry = {"path": p, "version": v, "go_sum_hash": h, "origin": org,
+                 "checksum_log": {"included": True, "log": rec["log"]}, "license": lic if isinstance(lic, str) else ""}
         gap = module_gap(entry, "module %s" % key)
         if gap:
             refuse(gap)
@@ -296,7 +317,7 @@ def cmd_build(argv):
     text = json.dumps({"schema": SCHEMA, "modules": out}, indent=2, sort_keys=True) + "\n"
     if os.path.lexists(a["--out"]):
         refuse("--out %s already exists" % a["--out"])
-    with open(a["--out"], "x", encoding="utf-8") as fh:      # nothing is written unless every module resolved
+    with open(a["--out"], "x", encoding="utf-8") as fh:
         fh.write(text)
     return 0
 
@@ -304,13 +325,9 @@ def cmd_build(argv):
 def cmd_evidence(argv):
     a = parse_args(argv, ["--out", "--provenance", "--govulncheck", "--date"])
     date = a["--date"]
-    if not EPOCH.fullmatch(date) or len(date) > len(str(MAX_EPOCH)) or int(date) > MAX_EPOCH:
+    digits = date.isascii() and date.isdigit() and len(date) <= len(str(MAX_EPOCH))
+    if not digits or str(int(date)) != date or int(date) > MAX_EPOCH:
         refuse("--date must be epoch digits (0 to %d), not %r" % (MAX_EPOCH, date))
-    out_dir = a["--out"]
-    if ".." in out_dir.split(os.sep):
-        refuse("--out %s holds a '..' component" % out_dir)
-    if os.path.lexists(out_dir) and not os.path.isdir(out_dir):
-        refuse("--out %s exists and is not a directory" % out_dir)
     praw = read_regular(a["--provenance"], "provenance")
     _, mods = read_provenance(praw, a["--provenance"])
     graw = read_regular(a["--govulncheck"], "govulncheck result")
@@ -320,58 +337,11 @@ def cmd_evidence(argv):
            "provenance": {"sha256": hashlib.sha256(praw).hexdigest(), "modules": len(mods)},
            "govulncheck": {"sha256": hashlib.sha256(graw).hexdigest()},
            "date": {"epoch": int(date), "utc": day}}
-    text = json.dumps(doc, sort_keys=True, separators=(",", ":")) + "\n"
-    chain, d = [], out_dir.rstrip("/") or ("/" if out_dir.startswith("/") else ".")       # the missing directories (nearest the existing ancestor last); the existing ancestor is opened once and held
-    while not os.path.lexists(d):
-        chain.append(d)
-        d = os.path.dirname(d) or "."
-    names = [os.path.basename(p) for p in reversed(chain)]
-    opened, made, name = [], [], None                # opened: every directory descriptor this run holds; made: (parent descriptor, name) of each directory this run's mkdir created
-    try:
-        cur = os.open(d, os.O_RDONLY | os.O_DIRECTORY)
-        opened.append(cur)
-        for n in names:                              # every create, open and remove below is relative to a held descriptor, never to a path that can be retargeted
-            try:
-                os.mkdir(n, dir_fd=cur)
-                made.append((cur, n))
-            except FileExistsError:                  # another run made it first: not ours
-                pass
-            nxt = os.open(n, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=cur)
-            opened.append(nxt)
-            cur = nxt
-        for _ in range(8):                           # a temporary file this run creates itself (exclusive, unpredictable name), replaced into place only once complete
-            cand = ".vendor-evidence.json.tmp-" + os.urandom(8).hex()
-            try:
-                fd = os.open(cand, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644, dir_fd=cur)
-            except FileExistsError:
-                continue
-            name = cand
-            break
-        else:
-            raise OSError("no unused temporary name in %s" % out_dir)
-        with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            fh.write(text)
-            fh.flush()
-            os.fsync(fh.fileno())
-        os.replace(name, "vendor-evidence.json", src_dir_fd=cur, dst_dir_fd=cur)
-    except BaseException:
-        if name is not None:                         # only a file this run created, in the directory it was created in
-            try:
-                os.unlink(name, dir_fd=cur)
-            except OSError:
-                pass
-        for parent, n in reversed(made):             # only directories this run made, innermost first; one that cannot be removed does not stop the rest
-            try:
-                os.rmdir(n, dir_fd=parent)
-            except OSError:
-                pass
-        raise
-    finally:
-        for fd in reversed(opened):                  # a read-only directory descriptor holds nothing to flush: a close error never replaces the real outcome
-            try:
-                os.close(fd)
-            except OSError:
-                pass
+    out = os.path.join(a["--out"], "vendor-evidence.json")
+    if os.path.lexists(out):
+        refuse("%s already exists" % out)
+    with open(out, "x", encoding="utf-8") as fh:
+        fh.write(json.dumps(doc, sort_keys=True, separators=(",", ":")) + "\n")
     return 0
 
 

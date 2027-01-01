@@ -6,11 +6,10 @@ import (
 	"log/slog"
 	"regexp"
 	"strings"
-	"time"
 )
 
-// hostPort matches an IPv4 or bracketed IPv6 socket address (a zone name such as %eth0 included), the form Go's
-// net and crypto/tls errors print for both ends of a connection.
+// hostPort matches a socket address as Go's net and crypto/tls errors print it: it matches
+// "[fe80::1%eth0]:41001" and refuses "x.go:10".
 var hostPort = regexp.MustCompile(`(?:\d{1,3}(?:\.\d{1,3}){3}|\[[^\]\s]+\]):\d+`)
 
 // scrubAddrs replaces every socket address in a stdlib log line, so the line
@@ -19,7 +18,7 @@ func scrubAddrs(line string) string {
 	return hostPort.ReplaceAllString(line, "<addr>")
 }
 
-type scrubWriter struct{ h slog.Handler }
+type scrubWriter struct{ log *slog.Logger }
 
 func (w scrubWriter) Write(p []byte) (int, error) {
 	msg := scrubAddrs(strings.TrimRight(string(p), "\n"))
@@ -27,19 +26,13 @@ func (w scrubWriter) Write(p []byte) (int, error) {
 	if strings.HasPrefix(msg, "http: TLS handshake error") {
 		level = slog.LevelDebug
 	}
-	if w.h.Enabled(context.Background(), level) {
-		var pcs [1]uintptr
-		r := slog.NewRecord(time.Now(), level, msg, pcs[0])
-		_ = w.h.Handle(context.Background(), r)
-	}
+	w.log.Log(context.Background(), level, msg)
 	return len(p), nil
 }
 
-// NewErrorLog is the logger for http.Server.ErrorLog: Go's own server errors
-// reach the process handler: TLS handshake failures, which any scanner can
-// cause, at DEBUG, and every other line (handler panics, accept errors) at
-// ERROR, with every socket address in the line replaced, since those lines name the
-// connecting client and REQ-OBS-006 forbids a client address in any log.
+// NewErrorLog is the logger for http.Server.ErrorLog: TLS handshake failures, which any scanner
+// can cause, are logged at DEBUG and every other line (handler panics, accept errors) at ERROR.
+// Those lines name the connecting client, and REQ-OBS-006 forbids a client address in any log.
 func NewErrorLog(h slog.Handler) *log.Logger {
-	return log.New(scrubWriter{h}, "", 0)
+	return log.New(scrubWriter{slog.New(h)}, "", 0)
 }

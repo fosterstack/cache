@@ -2,10 +2,9 @@ package metadata
 
 import "testing"
 
-// Metadata record length (rc-1 review): the on-disk value is exactly 16 bytes.
-// A value of any other length is corruption and is rejected with the existing
-// corrupt-record error, never indexed past its end (a panic inside a bbolt
-// View would crash the server on every start).
+// The on-disk record is exactly 16 bytes. Any other length is rejected, never
+// indexed past its end: a panic inside a bbolt View would crash the server on
+// every start.
 
 var badLengths = map[string][]byte{
 	"nil":         nil,
@@ -25,14 +24,6 @@ func TestDecodeRejectsARecordThatIsNot16Bytes(t *testing.T) {
 	}
 }
 
-func TestDecodeSizeRejectsARecordThatIsNot16Bytes(t *testing.T) {
-	for name, buf := range badLengths {
-		if _, err := decodeSize(buf); err == nil {
-			t.Errorf("decodeSize of %s: want error, got nil", name)
-		}
-	}
-}
-
 func TestShortRecordIsAnErrorForEveryReader(t *testing.T) {
 	for name, buf := range badLengths {
 		s := newTestStore(t)
@@ -43,7 +34,7 @@ func TestShortRecordIsAnErrorForEveryReader(t *testing.T) {
 		if _, err := s.TotalSize(); err == nil {
 			t.Errorf("%s: TotalSize: want error, got nil", name)
 		}
-		if _, err := s.LeastRecentlyUsed(1); err == nil {
+		if _, err := s.LeastRecentlyUsed(); err == nil {
 			t.Errorf("%s: LeastRecentlyUsed: want error, got nil", name)
 		}
 		if _, err := s.All(); err == nil {

@@ -2,7 +2,6 @@ package storesample
 
 import (
 	"bytes"
-	"context"
 	"errors"
 	"io/fs"
 	"log/slog"
@@ -21,7 +20,8 @@ import (
 type fakeDisk struct {
 	mu       sync.Mutex
 	ops      []string
-	names    []string
+	dirs     []string
+	removed  []string
 	avail    uint64
 	statErr  error
 	openErr  error
@@ -33,7 +33,12 @@ type fakeDisk struct {
 	probes   atomic.Int64
 }
 
-type fakeFile struct{ d *fakeDisk }
+type fakeFile struct {
+	d    *fakeDisk
+	name string
+}
+
+func (f fakeFile) Name() string { return f.name }
 
 func (f fakeFile) Write(p []byte) (int, error) {
 	f.d.rec("write")
@@ -55,10 +60,10 @@ func (d *fakeDisk) opList() string {
 func (d *fakeDisk) deps(now *time.Time) Deps {
 	return Deps{
 		Statfs: func(string) (uint64, error) { return d.avail, d.statErr },
-		OpenProbe: func(path string) (ProbeFile, error) {
+		OpenProbe: func(dir string) (ProbeFile, error) {
 			d.probes.Add(1)
 			d.mu.Lock()
-			d.names = append(d.names, path)
+			d.dirs = append(d.dirs, dir)
 			blk := d.block
 			d.mu.Unlock()
 			if blk != nil {
@@ -68,10 +73,16 @@ func (d *fakeDisk) deps(now *time.Time) Deps {
 			if d.openErr != nil {
 				return nil, d.openErr
 			}
-			return fakeFile{d}, nil
+			return fakeFile{d, filepath.Join(dir, ".tmp-probe-fake")}, nil
 		},
-		Remove: func(string) error { d.rec("remove"); return d.rmErr },
-		Now:    func() time.Time { return *now },
+		Remove: func(name string) error {
+			d.rec("remove")
+			d.mu.Lock()
+			d.removed = append(d.removed, name)
+			d.mu.Unlock()
+			return d.rmErr
+		},
+		Now: func() time.Time { return *now },
 	}
 }
 
@@ -82,7 +93,7 @@ func newSampler(t *testing.T, d *fakeDisk, now *time.Time, opt ...func(*Options)
 	for _, f := range opt {
 		f(&o)
 	}
-	return New("/data/blobs", d.deps(now), o), &buf
+	return New(t.TempDir(), d.deps(now), o), &buf
 }
 
 // REQ-OBS-002-AC2, AC6: a healthy disk reads writable with the available bytes.
@@ -128,9 +139,7 @@ func TestEachProbeStepFailureReadsNotWritable(t *testing.T) {
 	}
 }
 
-// REQ-OBS-002-AC4: the probe is create, write one byte, sync, close, remove,
-// in that order, and removes its file even when a step fails. Its file name
-// carries the store's temporary prefix so the startup sweep deletes leftovers.
+// REQ-OBS-002-AC4: create, write, sync (only if the write worked), close, remove; the file is removed even on failure.
 func TestProbeStepsOrderAndTempName(t *testing.T) {
 	d := &fakeDisk{avail: 1}
 	now := time.Unix(1000, 0)
@@ -139,14 +148,23 @@ func TestProbeStepsOrderAndTempName(t *testing.T) {
 	if got := d.opList(); got != "open,write,sync,close,remove" {
 		t.Fatalf("ops = %q; want open,write,sync,close,remove", got)
 	}
-	if len(d.names) != 1 || !strings.HasPrefix(filepath.Base(d.names[0]), ".tmp-probe-") || filepath.Dir(d.names[0]) != "/data/blobs" {
-		t.Fatalf("probe path = %v; want /data/blobs/.tmp-probe-*", d.names)
+	if len(d.dirs) != 1 || d.dirs[0] != s.dir {
+		t.Fatalf("OpenProbe was given %v; want the sampler's directory %s", d.dirs, s.dir)
+	}
+	if want := filepath.Join(s.dir, ".tmp-probe-fake"); len(d.removed) != 1 || d.removed[0] != want {
+		t.Fatalf("removed %v; want the file's own name %s", d.removed, want)
 	}
 	d2 := &fakeDisk{avail: 1, syncErr: syscall.ENOSPC}
 	s2, _ := newSampler(t, d2, &now)
 	s2.Start()
 	if got := d2.opList(); got != "open,write,sync,close,remove" {
 		t.Fatalf("failing-sync ops = %q; the file must still be closed and removed", got)
+	}
+	d3 := &fakeDisk{avail: 1, writeErr: syscall.ENOSPC}
+	s3, _ := newSampler(t, d3, &now)
+	s3.Start()
+	if got := d3.opList(); got != "open,write,close,remove" {
+		t.Fatalf("failing-write ops = %q; want open,write,close,remove", got)
 	}
 }
 
@@ -197,7 +215,9 @@ func TestRecoversAfterFix(t *testing.T) {
 func TestOnlyOneProbeInFlightAndScrapeDoesNotWait(t *testing.T) {
 	d := &fakeDisk{avail: 1}
 	now := time.Unix(1000, 0)
-	s, _ := newSampler(t, d, &now, func(o *Options) { o.WaitBudget = 20 * time.Millisecond; o.ProbeLimit = 5 * time.Second })
+	s, _ := newSampler(t, d, &now, func(o *Options) {
+		o.WaitBudget, o.ProbeLimit = 20*time.Millisecond, 5*time.Second
+	})
 	s.Start() // healthy first sample
 	d.mu.Lock()
 	d.block = make(chan struct{})
@@ -227,7 +247,9 @@ func TestOnlyOneProbeInFlightAndScrapeDoesNotWait(t *testing.T) {
 func TestProbeOverLimitReadsZeroAndIsNotDuplicated(t *testing.T) {
 	d := &fakeDisk{avail: 1, block: make(chan struct{})}
 	now := time.Unix(1000, 0)
-	s, _ := newSampler(t, d, &now, func(o *Options) { o.ProbeLimit = 30 * time.Millisecond; o.WaitBudget = 500 * time.Millisecond })
+	s, _ := newSampler(t, d, &now, func(o *Options) {
+		o.ProbeLimit, o.WaitBudget = 30*time.Millisecond, 500*time.Millisecond
+	})
 	s.Start()
 	if s.Get().Writable {
 		t.Fatal("a probe over the limit must read not writable")
@@ -262,6 +284,33 @@ func TestStateChangeIsLoggedOnce(t *testing.T) {
 	}
 }
 
+// REQ-OBS-002-AC4
+func TestDefaultProbeIsATemporaryFileRemovedByItsOwnName(t *testing.T) {
+	dir := t.TempDir()
+	var removed []string
+	s := New(dir, Deps{Remove: func(name string) error {
+		removed = append(removed, name)
+		return os.Remove(name) // fails, and so does the probe, unless this is the file's own name
+	}}, Options{})
+	if err := s.probe(); err != nil {
+		t.Fatalf("the probe file could not be removed by the name given: %v", err)
+	}
+	if len(removed) != 1 || filepath.Dir(removed[0]) != dir ||
+		!strings.HasPrefix(filepath.Base(removed[0]), ".tmp-probe-") {
+		t.Fatalf("removed %v; want one %s/.tmp-probe-*", removed, dir)
+	}
+}
+
+// REQ-OBS-002-AC3
+func TestDefaultProbeFailedOpenRemovesNothing(t *testing.T) {
+	removed := 0
+	s := New(filepath.Join(t.TempDir(), "gone"), Deps{Remove: func(string) error { removed++; return nil }}, Options{})
+	s.Start()
+	if s.Get().Writable || removed != 0 {
+		t.Fatalf("writable = %v, %d removals; want not writable and nothing removed", s.Get().Writable, removed)
+	}
+}
+
 // The real probe: leaves nothing behind on success, fails on a read-only directory.
 func TestRealProbeLeavesNoFileAndFailsOnReadOnlyDir(t *testing.T) {
 	dir := t.TempDir()
@@ -286,22 +335,21 @@ func TestRealProbeLeavesNoFileAndFailsOnReadOnlyDir(t *testing.T) {
 	if s2.Get().Writable {
 		t.Fatal("a read-only directory must read not writable")
 	}
-	_ = context.Background
 }
 
-// A probe that returns at about the limit must never leave the single slot held
-// (found in review of PR 258: busy was written by two goroutines).
+// A probe that returns at about the limit must never leave the single slot held.
 func TestNoWedgeWhenProbeReturnsAtTheLimit(t *testing.T) {
 	var n atomic.Int64
 	for i := 0; i < 300; i++ {
 		d := &fakeDisk{avail: 1}
 		now := time.Unix(1000, 0)
 		deps := d.deps(&now)
-		deps.OpenProbe = func(path string) (ProbeFile, error) {
+		deps.OpenProbe = func(string) (ProbeFile, error) {
 			time.Sleep(time.Duration(1500+n.Add(1)%1000) * time.Microsecond) // about the 2 ms limit, with jitter
-			return fakeFile{d}, nil
+			return fakeFile{d: d}, nil
 		}
-		s := New("/data/blobs", deps, Options{ProbeLimit: 2 * time.Millisecond, WaitBudget: 50 * time.Millisecond, Fresh: time.Millisecond, Log: slog.New(slog.NewTextHandler(&bytes.Buffer{}, nil))})
+		s := New(t.TempDir(), deps, Options{ProbeLimit: 2 * time.Millisecond, WaitBudget: 50 * time.Millisecond,
+			Fresh: time.Millisecond, Log: slog.New(slog.NewTextHandler(&bytes.Buffer{}, nil))})
 		s.Get()
 		time.Sleep(15 * time.Millisecond)
 		s.mu.Lock()
@@ -313,11 +361,13 @@ func TestNoWedgeWhenProbeReturnsAtTheLimit(t *testing.T) {
 	}
 }
 
-// A probe that finishes AFTER the limit never reads writable: the late answer keeps the gauge at 0 (REQ-OBS-002-AC5) and only refreshes the free bytes.
+// A probe that finishes AFTER the limit never reads writable (REQ-OBS-002-AC5); it only refreshes the free bytes.
 func TestLateProbeResultKeepsNotWritable(t *testing.T) {
 	d := &fakeDisk{avail: 1, block: make(chan struct{})}
 	now := time.Unix(1000, 0)
-	s, _ := newSampler(t, d, &now, func(o *Options) { o.ProbeLimit = 20 * time.Millisecond; o.WaitBudget = 500 * time.Millisecond })
+	s, _ := newSampler(t, d, &now, func(o *Options) {
+		o.ProbeLimit, o.WaitBudget = 20*time.Millisecond, 500*time.Millisecond
+	})
 	s.Start()
 	if s.Get().Writable {
 		t.Fatal("over the limit must read not writable")
@@ -334,7 +384,7 @@ func TestLateProbeResultKeepsNotWritable(t *testing.T) {
 			if smp.Writable {
 				t.Fatal("the late, successful probe flipped the gauge back to writable")
 			}
-			// the late answer is a fresh sample: 2 s later it is still inside the 5 s life, so no new probe starts
+			// the late answer is a fresh sample: 2 s later it is still inside the 5 s life
 			before := d.probes.Load()
 			now = now.Add(2 * time.Second)
 			s.Get()
@@ -354,8 +404,9 @@ func TestProbeAlwaysOverLimitStaysZero(t *testing.T) {
 	d := &fakeDisk{avail: 1}
 	now := time.Unix(1000, 0)
 	deps := d.deps(&now)
-	deps.OpenProbe = func(string) (ProbeFile, error) { time.Sleep(30 * time.Millisecond); return fakeFile{d}, nil }
-	s := New("/data/blobs", deps, Options{ProbeLimit: 10 * time.Millisecond, WaitBudget: 100 * time.Millisecond, Log: slog.New(slog.NewTextHandler(&bytes.Buffer{}, nil))})
+	deps.OpenProbe = func(string) (ProbeFile, error) { time.Sleep(30 * time.Millisecond); return fakeFile{d: d}, nil }
+	s := New(t.TempDir(), deps, Options{ProbeLimit: 10 * time.Millisecond, WaitBudget: 100 * time.Millisecond,
+		Log: slog.New(slog.NewTextHandler(&bytes.Buffer{}, nil))})
 	s.Start()
 	for i := 0; i < 8; i++ {
 		now = now.Add(6 * time.Second)
@@ -372,7 +423,9 @@ func TestProbeAlwaysOverLimitStaysZero(t *testing.T) {
 func TestProbeOverLimitAfterAGoodSampleReadsZero(t *testing.T) {
 	d := &fakeDisk{avail: 7}
 	now := time.Unix(1000, 0)
-	s, _ := newSampler(t, d, &now, func(o *Options) { o.ProbeLimit = 20 * time.Millisecond; o.WaitBudget = 500 * time.Millisecond })
+	s, _ := newSampler(t, d, &now, func(o *Options) {
+		o.ProbeLimit, o.WaitBudget = 20*time.Millisecond, 500*time.Millisecond
+	})
 	s.Start()
 	if !s.Get().Writable {
 		t.Fatal("the first sample must be good")
@@ -402,7 +455,8 @@ func TestStartSweepsLeftoverProbeFiles(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(dir, ".tmp-probe-adir"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	s := New(dir, Deps{}, Options{})
+	now := time.Unix(1000, 0)
+	s := New(dir, (&fakeDisk{}).deps(&now), Options{})
 	s.Start()
 	for _, gone := range []string{".tmp-probe-dead", ".tmp-probe-beef"} {
 		if _, err := os.Stat(filepath.Join(dir, gone)); !os.IsNotExist(err) {
@@ -423,7 +477,7 @@ func TestHungStatfsDoesNotHangReaders(t *testing.T) {
 	deps := d.deps(&now)
 	hang := make(chan struct{})
 	deps.Statfs = func(string) (uint64, error) { <-hang; return 1, nil }
-	s := New("/data/blobs", deps, Options{ProbeLimit: 20 * time.Millisecond, WaitBudget: 20 * time.Millisecond})
+	s := New(t.TempDir(), deps, Options{ProbeLimit: 20 * time.Millisecond, WaitBudget: 20 * time.Millisecond})
 	done := make(chan struct{})
 	go func() { s.Start(); close(done) }()
 	select {
@@ -456,13 +510,14 @@ func TestCloseAndRemoveFailuresReadNotWritable(t *testing.T) {
 	}
 }
 
-// The interleaving found in review of #258: the measuring goroutine of refresh 1 has released the slot but not yet closed its channels; a new refresh 2 starts;
-// then refresh 1's LIMIT fires. It must touch only refresh 1 (already published): no panic (close of a closed channel), no publish into refresh 2.
-// The seam makes the gap deterministic (no luck, no timing assumption beyond "the limit fires while the hook sleeps").
+// A limit that fires after its refresh released the slot and a newer one started must touch only its own refresh:
+// no panic, and nothing published into the newer one.
 func TestStaleLimitGoroutineCannotTouchTheNextRefresh(t *testing.T) {
 	d := &fakeDisk{avail: 1}
 	now := time.Unix(1000, 0)
-	s, _ := newSampler(t, d, &now, func(o *Options) { o.ProbeLimit = 20 * time.Millisecond; o.WaitBudget = 500 * time.Millisecond })
+	s, _ := newSampler(t, d, &now, func(o *Options) {
+		o.ProbeLimit, o.WaitBudget = 20*time.Millisecond, 500*time.Millisecond
+	})
 	var hooked atomic.Int64
 	started := make(chan struct{})
 	s.afterFinish = func() {
@@ -485,9 +540,7 @@ func TestStaleLimitGoroutineCannotTouchTheNextRefresh(t *testing.T) {
 	}
 }
 
-// Review of #258 (round 4, R1): a refresh-1 limit that fires WHILE refresh 2 is still running must not publish into refresh 2. Refresh 1's probe takes 30 ms with
-// a 40 ms limit, so its limit fires inside the hook; refresh 2 (started in the hook) has its probe blocked and released 20 ms later, inside refresh 2's own limit.
-// A limit that used the CURRENT refresh instead of its own would publish "not writable" into refresh 2 and the sample would not read writable.
+// A refresh's limit that fires WHILE the next refresh is still running must not publish into that next one.
 func TestStaleLimitFiringDuringTheNextRefreshDoesNotPublishIntoIt(t *testing.T) {
 	d := &fakeDisk{avail: 1}
 	now := time.Unix(1000, 0)
@@ -501,9 +554,10 @@ func TestStaleLimitFiringDuringTheNextRefreshDoesNotPublishIntoIt(t *testing.T) 
 		} else {
 			<-release // refresh 2: blocked until the test releases it
 		}
-		return fakeFile{d}, nil
+		return fakeFile{d: d}, nil
 	}
-	s := New("/data/blobs", deps, Options{ProbeLimit: 400 * time.Millisecond, WaitBudget: 5 * time.Millisecond, Log: slog.New(slog.NewTextHandler(&bytes.Buffer{}, nil))})
+	s := New(t.TempDir(), deps, Options{ProbeLimit: 400 * time.Millisecond, WaitBudget: 5 * time.Millisecond,
+		Log: slog.New(slog.NewTextHandler(&bytes.Buffer{}, nil))})
 	var hooked atomic.Int64
 	s.afterFinish = func() {
 		if hooked.Add(1) != 1 {
@@ -511,21 +565,21 @@ func TestStaleLimitFiringDuringTheNextRefreshDoesNotPublishIntoIt(t *testing.T) 
 		}
 		s.MarkStale()
 		s.refreshIfNeeded()                // refresh 2 starts in the gap, its probe blocked
-		time.Sleep(300 * time.Millisecond) // refresh 1's limit fires at 400 ms; refresh 2 (started at 150 ms) is released at about 450 ms, inside its own limit (550 ms)
+		time.Sleep(300 * time.Millisecond) // refresh 1's limit fires at 400 ms, inside this sleep
 		close(release)                     // refresh 2's probe ends inside its own limit
 		time.Sleep(200 * time.Millisecond)
 	}
 	s.Start()
 	time.Sleep(900 * time.Millisecond)
 	if !s.Get().Writable {
-		t.Fatal("refresh 1's stale limit published into refresh 2: the sample reads not writable although refresh 2 finished inside its own limit")
+		t.Fatal("refresh 1's stale limit published into refresh 2, which finished inside its own limit")
 	}
 	if n := d.probes.Load(); n != 2 {
 		t.Fatalf("%d probes; want 2", n)
 	}
 }
 
-// Review of #258 (round 4, R3): a state-change line that is overtaken by a later transition's line is not written, so the last line never contradicts the gauge.
+// A state-change line overtaken by a later one is not written, so the last line never contradicts the gauge.
 func TestOvertakenStateChangeLineIsNotWritten(t *testing.T) {
 	d := &fakeDisk{avail: 1}
 	now := time.Unix(1000, 0)
@@ -535,7 +589,7 @@ func TestOvertakenStateChangeLineIsNotWritten(t *testing.T) {
 	s.logged = 1 << 40 // a later transition has already been logged
 	s.logMu.Unlock()
 	rf := &refresh{done: make(chan struct{})}
-	s.finish(rf, result{probeErr: syscall.ENOSPC}, false) // a change to not writable, numbered earlier than the line already written
+	s.finish(rf, result{probeErr: syscall.ENOSPC}, false) // numbered earlier than the line already written
 	if buf.Len() != 0 {
 		t.Fatalf("an overtaken transition wrote a line: %q", buf.String())
 	}
@@ -544,15 +598,16 @@ func TestOvertakenStateChangeLineIsNotWritten(t *testing.T) {
 	}
 }
 
-// Review of #258 (Codex): a failed open (the name taken, or any other error) never removes the path: the file there is not ours. Only after a SUCCESSFUL open does the probe clean up when a later step (write, sync) fails.
+// A failed open never removes anything; after a successful open a failed write or sync still removes the file.
 func TestFailedOpenRemovesNothingButALaterFailureCleansUp(t *testing.T) {
 	now := time.Unix(1000, 0)
-	// a failed open (the name taken, or any other error) never removes the path: the file there is not ours
-	for name, openErr := range map[string]error{"exists": &fs.PathError{Op: "open", Path: "p", Err: syscall.EEXIST}, "io": syscall.EIO} {
+	exists := &fs.PathError{Op: "open", Path: "p", Err: syscall.EEXIST}
+	for name, openErr := range map[string]error{"exists": exists, "io": syscall.EIO} {
 		d := &fakeDisk{avail: 1}
 		deps := d.deps(&now)
 		deps.OpenProbe = func(string) (ProbeFile, error) { d.rec("open"); return nil, openErr }
-		s := New("/data/blobs", deps, Options{Log: slog.New(slog.NewTextHandler(&bytes.Buffer{}, nil)), WaitBudget: 200 * time.Millisecond})
+		log := slog.New(slog.NewTextHandler(&bytes.Buffer{}, nil))
+		s := New(t.TempDir(), deps, Options{Log: log, WaitBudget: 200 * time.Millisecond})
 		s.Start()
 		if strings.Contains(d.opList(), "remove") {
 			t.Fatalf("%s: a failed open removed the path: ops=%s", name, d.opList())
@@ -562,7 +617,10 @@ func TestFailedOpenRemovesNothingButALaterFailureCleansUp(t *testing.T) {
 		}
 	}
 	// the file this call created IS removed when a later step fails
-	for name, mod := range map[string]func(*fakeDisk){"write": func(d *fakeDisk) { d.writeErr = syscall.EIO }, "sync": func(d *fakeDisk) { d.syncErr = syscall.EIO }} {
+	for name, mod := range map[string]func(*fakeDisk){
+		"write": func(d *fakeDisk) { d.writeErr = syscall.EIO },
+		"sync":  func(d *fakeDisk) { d.syncErr = syscall.EIO },
+	} {
 		d := &fakeDisk{avail: 1}
 		mod(d)
 		s, _ := newSampler(t, d, &now)
@@ -573,13 +631,14 @@ func TestFailedOpenRemovesNothingButALaterFailureCleansUp(t *testing.T) {
 	}
 }
 
-// Many readers, failing PUTs marking the sample stale, and a limit that fires right at the probe's end: nothing may panic, and the slot is always released.
+// Readers, stale marks and a limit firing at the probe's end: nothing may panic, and the slot is always released.
 func TestStressGetMarkStaleAtTheLimit(t *testing.T) {
 	d := &fakeDisk{avail: 1}
 	now := time.Unix(1000, 0)
 	deps := d.deps(&now)
-	deps.OpenProbe = func(string) (ProbeFile, error) { time.Sleep(60 * time.Microsecond); return fakeFile{d}, nil }
-	s := New("/data/blobs", deps, Options{ProbeLimit: 60 * time.Microsecond, WaitBudget: time.Millisecond, Fresh: time.Nanosecond, Log: slog.New(slog.NewTextHandler(&bytes.Buffer{}, nil))})
+	deps.OpenProbe = func(string) (ProbeFile, error) { time.Sleep(60 * time.Microsecond); return fakeFile{d: d}, nil }
+	s := New(t.TempDir(), deps, Options{ProbeLimit: 60 * time.Microsecond, WaitBudget: time.Millisecond,
+		Fresh: time.Nanosecond, Log: slog.New(slog.NewTextHandler(&bytes.Buffer{}, nil))})
 	var wg sync.WaitGroup
 	for g := 0; g < 8; g++ {
 		wg.Add(1)

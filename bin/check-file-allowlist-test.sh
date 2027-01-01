@@ -50,8 +50,8 @@ passfam() {
 # every ALLOW_PATTERNS entry is anchored at both ends (parsed from the script itself)
 # the awk tests each entry: it accepts '^a\.sh$' and prints UNANCHORED for 'a\.sh$' (no ^)
 anch="$(awk '/^ALLOW_PATTERNS=\(/{f=1;next} f&&/^\)/{f=0} f&&/^ *\x27/{n++; if ($0 !~ /^ *\x27\^/ || $0 !~ /\$\x27( '\
-'+#.*)?$/) print "UNANCHORED: " $0} END{print "count=" n}' bin/check-file-allowlist.sh)"
-case "$anch" in *UNANCHORED*) gf "every pattern is anchored with ^ and \$" "$anch";; *) gp \
+'+#.*)?$/) print "UNANCHORED: " $0} END{print "count=" n+0}' bin/check-file-allowlist.sh)"
+case "$anch" in *UNANCHORED*|count=0) gf "every pattern is anchored with ^ and \$" "$anch";; *) gp \
     "every allowlist pattern starts with ^ and ends with \$ ($anch)";; esac
 # Scanner ignore files are blocked on every branch (the published OpenVEX is the only exception).
 run fail ".snyk is blocked"            ".snyk"
@@ -73,6 +73,11 @@ ALLOWLIST_NUL= judge pass "no ALLOWLIST_NUL: the same bytes split on newlines as
 ALLOWLIST_NUL=1 judge fail "nul: a disallowed path in the list is blocked" < <(printf 'internal/a.go\0ops/runbook.md\0')
 
 TMPROOT="$(mktemp -d)"; trap 'rm -rf "$TMPROOT"' EXIT
+if git ls-files -z > "$TMPROOT/tracked"; then
+  ALLOWLIST_NUL=1 judge pass "every tracked file of this repository is admitted" < "$TMPROOT/tracked"
+else
+  gf "every tracked file of this repository is admitted" "git ls-files failed"
+fi
 
 # --- The local pre-commit hook judges only what THIS commit introduces ------------------------------
 # Normal commit: the staged diff against HEAD. Merge commit (MERGE_HEAD present): only files that differ
@@ -261,8 +266,7 @@ runeach fail "vendor: not at the top, or another case, is refused" "x/vendor/a" 
     "vendors/a" "vendor-x/a" "pkg/vendor/a/b.go" "../vendor/a"
 runeach fail "vendor: a space, a backslash, a colon or a glob character is refused" "vendor/a b" \
     "vendor/a\\b" "vendor/a:b" "vendor/a*b" "vendor/a?b" "vendor/a[b]" "vendor/a;b" "vendor/a\$b"
-passfam "v030: the vendoring scripts and their test" "bin/vendor-check.sh" "bin/vendor-provenance.py" \
-    "bin/vendoring-test.sh" "bin/vendor-provenance-test.sh"
+passfam "v030: the vendoring scripts" "bin/vendor-check.sh" "bin/vendor-provenance.py"
 runeach fail "v030: bin/vendor-check.sh nested refused"        "bin/x/vendor-check.sh"
 runeach fail "v030: bin/vendor-check.py (other extension) refused" "bin/vendor-check.py"
 runeach fail "v030: bin/vendor-provenance.sh (swapped extension) refused" "bin/vendor-provenance.sh"
@@ -358,13 +362,19 @@ runeach fail "queue gate: the merge queue judge script is no longer admitted, no
   ".github/agent/bin/x/queue-gate-judge.sh" "bin/queue-gate-judge.sh" ".github/agent/queue-gate-judge.sh" \
   ".github/agent/bin/queue-gate-judge-test.sh"
 runeach fail "v030: the removed recipe comparer is no longer admitted" "bin/compare-recipes.py"
+runeach fail "v030: the removed apko lock wrapper is no longer admitted" "bin/apko-lock.sh"
 passfam "v030: the token wrapper of the release steps" "bin/with-aws-token.sh"
-passfam "v030: the build-chain scripts" "bin/build-apk.sh" "bin/assemble-image.sh" "bin/apko-lock.sh" \
-    "bin/install-build-tools.sh" "bin/release-sign-apks.sh" "bin/sealed-proof.sh" "bin/lock-proof.sh" \
+passfam "v030: the build-chain scripts" "bin/build-apk.sh" "bin/assemble-image.sh" "bin/apk-common.sh" \
+    "bin/release-sign-apks.sh" \
     ".github/scripts/refresh.sh" ".github/scripts/create-hotfix.sh"
 passfam "v030: the build-chain Python tools" "bin/apk-tool.py" "bin/gen-recipes.py" \
   "bin/go-module-sbom.py" \
-  "bin/install-host-bwrap.py" ".github/scripts/refresh.py"
+  "bin/install-host-tools.py" "bin/apk_sections.py" ".github/scripts/refresh.py"
+runeach fail "the removed tool installers are no longer admitted" "bin/install-build-tools.sh" \
+    "bin/install-host-bwrap.py"
+passfam "host tools test: bin/host-tools-test.sh is admitted" "bin/host-tools-test.sh"
+runeach fail "v030: apk_sections near-miss siblings refused" "bin/apk-sections.py" "bin/apk_sections.sh" \
+    "bin/apk_section.py" "bin/Apk_sections.py"
 runeach fail "v030: bin/build-apk.py (other extension) refused"   "bin/build-apk.py"
 runeach fail "v030: bin/apk-tool.sh (swapped extension) refused"  "bin/apk-tool.sh"
 runeach fail "v030: bin/Build-apk.sh uppercase refused"           "bin/Build-apk.sh"
@@ -373,15 +383,12 @@ runeach fail "v030: bin/x/assemble-image.sh (extra segment) refused" "bin/x/asse
 runeach fail "v030: assemble-image.sh one directory up refused"   "assemble-image.sh" "gen-recipes.py"
 runeach fail "v030: suffixed script names refused"                "bin/assemble-image.sh.orig" \
     "bin/apk-tool.py.bak"
-runeach fail "v030: sibling names refused" "bin/sealed-proof-test.sh" "bin/build-apk-lib.sh" \
-  "bin/melange-apko-test.sh" ".github/scripts/refresh.pl" "bin/lock-proof.py"
+runeach fail "v030: sibling names refused" "bin/build-apk-lib.sh" \
+  "bin/melange-apko-test.sh" ".github/scripts/refresh.pl"
 runeach fail "v030: bin/../build-apk.sh traversal refused"        "bin/../build-apk.sh"
 
-passfam "v030: the split build-chain test files and library" \
-  "bin/melange-apko-lib.sh" "bin/build-helpers-test.sh" \
-  "bin/refresh-test.sh" "bin/create-hotfix-test.sh" "bin/build-apk-test.sh" "bin/assemble-image-test.sh"
-passfam "REQ-CHAIN-001-AC5: the sandbox wall probe, its offline test and its six recipe templates" \
-    "bin/chain-sandbox-probe.sh" "bin/build-sandbox-hostile-test.sh" "build/probe/control.yaml.tmpl" \
+passfam "REQ-CHAIN-001-AC5: the sandbox wall probe and its six recipe templates" \
+    "bin/chain-sandbox-probe.sh" "build/probe/control.yaml.tmpl" \
     "build/probe/read-record.yaml.tmpl" "build/probe/write-record.yaml.tmpl" "build/probe/read-keydir.yaml.tmpl" \
     "build/probe/read-token.yaml.tmpl" "build/probe/network.yaml.tmpl"
 runeach fail "REQ-CHAIN-001-AC5: sandbox probe near-miss siblings refused" "bin/chain-sandbox-probe.py" \
@@ -401,7 +408,7 @@ runeach fail "REQ-BUILDAPK-001: near-miss siblings refused" "bin/build-apk-helpe
     "bin/build-apk-helpers.py" "bin/Build-Apk-Helper.py" "build/sealed-env.yaml" "build/sealed-env.json.bak" \
     "build/locks/sealed-env.json" "build/sealed_env.json" "bin/sealed-env.json" "build/network-errors.md" \
     "build/other/network-errors.txt"
-passfam "REQ-TEST-001: the suite guard and its test" "bin/suite-guard.sh" "bin/suite-guard-test.sh"
+passfam "REQ-TEST-001: the suite guard" "bin/suite-guard.sh"
 passfam "version-script test: bin/version-script-test.sh is admitted" "bin/version-script-test.sh"
 passfam "gen-recipes lock test: bin/gen-recipes-lock-test.sh is admitted" "bin/gen-recipes-lock-test.sh"
 runeach fail "REQ-TEST-001: near-miss siblings refused" "bin/suite-guard.py" "bin/suite-guard-run.sh" \
@@ -411,14 +418,11 @@ runeach fail "the deleted one-suite runner and its near-miss siblings are refuse
   "bin/run-ci-suite.py" "bin/run-ci-suite.sh" "bin/run-ci-suite-test.py" \
   "bin/run-ci-suite.pyc" "bin/run-ci-suite-other.py" \
   "bin/Run-Ci-Suite.py" "bin/run-ci-suite-test.sh"
-passfam "v030: the archive scripts and their test" "bin/archive-push.sh" "bin/archive-pull.sh" \
-    "bin/archive.py" "bin/archive-test.sh"
-passfam "v030: the secret-scanning config" ".github/secret_scanning.yml"
+passfam "v030: the archive scripts" "bin/archive-push.sh" "bin/archive-pull.sh" "bin/archive.py"
 runeach fail "v030: near-miss siblings refused" "bin/melange-apko-test.sh" "bin/archive-push.py" \
     "bin/archive.sh" "bin/archive-pull.py" "bin/archive-test.py" "bin/oci-digest.sh" "bin/net-probe.sh" \
     "bin/build-helpers.sh" "bin/archive-list.sh" ".github/secret_scanning.yaml" ".github/secret-scanning.yml" \
     ".github/Secret_Scanning.yml" "secret_scanning.yml"
-passfam "REQ-REL-009: .github/release-identity.json" ".github/release-identity.json"
 runeach fail "REQ-REL-009: release-identity near-miss refused" ".github/release-identity.json.bak" \
     ".github/Release-Identity.json" ".github/release-identity.yaml" ".github/other.json" \
     ".github/nested/release-identity.json" ".github/x/release-identity.json" "release-identity.json" \
@@ -426,7 +430,7 @@ runeach fail "REQ-REL-009: release-identity near-miss refused" ".github/release-
 passfam \
     "REQ-UAT-001: the persona UAT driver, agent, provider, decrypt script, tests, recipient key, tool list and \
 requirements" "bin/persona-uat.py" "bin/persona-uat-agent.py" "bin/persona-uat-provider.py" "bin/persona-uat-test.sh" \
-"bin/persona-uat-agent-test.sh" "bin/persona-uat-decrypt-test.sh" "bin/persona-uat-decrypt.sh" \
+"bin/persona-uat-agent-test.sh" "bin/persona-uat-decrypt.sh" \
     "bin/persona-uat-recipient.pem" "bin/persona-uat-tools.json" "bin/persona-uat-requirements.txt"
 runeach fail "REQ-UAT-001: near-miss siblings refused" "bin/persona-uat.sh" "bin/persona-uat-other.py" \
     "bin/persona-uat-provider-test.sh" "bin/persona-uat-agent.sh" "bin/persona-uat-decrypt.py" \
@@ -436,7 +440,6 @@ runeach fail "REQ-UAT-001: near-miss siblings refused" "bin/persona-uat.sh" "bin
 passfam "REQ-SUP-001: the Gradle wrapper pins test" ".github/agent/bin/tests/test_pin_plain_forms.py"
 runeach fail "REQ-SUP-001: pin-plain-forms test near-miss refused" \
     ".github/agent/bin/tests/test_pin_plain_forms.pyx" ".github/agent/bin/tests/other/test_pin_plain_forms.py"
-passfam "v030: the supply-chain harness manifest" ".github/agent/supply-chain/harness-manifest.json"
 runeach fail "v030: sibling name in supply-chain/ refused" \
     ".github/agent/supply-chain/harness-manifest2.json" ".github/agent/supply-chain/other.json"
 runeach fail "v030: nested harness-manifest.json refused" \
@@ -449,7 +452,7 @@ runeach fail "v030: harness-manifest.json one directory up refused" ".github/age
 runeach fail "v030: supply-chain/../ traversal refused" \
     ".github/agent/supply-chain/../harness-manifest.json"
 
-# REQ-GUIDE-001: the v0.3.0 customer verification guide, its cannot-run list and its page checker. The page and the
+# REQ-GUIDE-001: the v0.3.0 customer verification guide and its cannot-run list. The page and the
 # list are ALSO admitted by the older generic '^docs/[A-Za-z0-9._-]+\.(md|json)$' patterns, so their near-misses that
 # stay inside docs/*.md or docs/*.json (a case variant, a '-' or '.' replaced) are admitted by those patterns and are
 # not listed here; the exact lines pin the names in the region.
@@ -465,13 +468,11 @@ runeach fail "REQ-GUIDE-001: verify-release.cannot-run.json near-miss refused" \
     "./docs/verify-release.cannot-run.json" "verify-release.cannot-run.json" "docs/verify-release.cannot-runXjson" \
     "docs/verify-release.cannot-run.json/" "x/docs/verify-release.cannot-run.json" \
     "docs/../verify-release.cannot-run.json" "docs/verify-release.cannot-run.json "
-passfam "REQ-GUIDE-001: the guide page checker" "bin/verify-release-guide-test.sh"
 runeach fail "REQ-GUIDE-001: verify-release-guide-test near-miss refused" \
     "bin/verify-release-guide-test.sh.bak" "bin/verify-release-guide-test.shx" "bin/Verify-Release-Guide-Test.sh" \
     "bin/VERIFY-RELEASE-GUIDE-TEST.SH" "bin/sub/verify-release-guide-test.sh" "./bin/verify-release-guide-test.sh" \
     "bin/verify-release-guide-test.py" "bin/verify-release-guide.sh" "verify-release-guide-test.sh" \
     "bin/../verify-release-guide-test.sh" "bin/verify-release-guide-test.sh "
-passfam "REQ-CHAIN-008: the key page checker" "bin/verify-key-page-test.sh"
 runeach fail "REQ-CHAIN-008: verify-key-page-test near-miss refused" "bin/verify-key-page-test.sh.bak" \
     "bin/verify-key-page-test.shx" "bin/Verify-Key-Page-Test.sh" "bin/VERIFY-KEY-PAGE-TEST.SH" \
     "bin/sub/verify-key-page-test.sh" "./bin/verify-key-page-test.sh" "bin/verify-key-page-test.py" \
@@ -480,12 +481,9 @@ runeach fail "REQ-CHAIN-008: verify-key-page-test near-miss refused" "bin/verify
 passfam "REQ-CHAIN-007: the Release scripts and helpers" \
   "bin/release-verify.sh" "bin/release-apks.sh" "bin/release-publish.sh" "bin/release-sign.sh" \
   "bin/release-assets.sh" \
-  "bin/release-metadata.py" "bin/release-layout.py" "bin/release-gate.py"
-runeach fail "REQ-CHAIN-007: Release helper near-misses refused" "bin/release-layout.py.bak" \
-    "bin/release-layout.pyx" "bin/Release-Layout.py" "bin/release-other.py" "bin/sub/release-layout.py" \
-    "./bin/release-layout.py"
-passfam "REQ-CHAIN-007: the sign verifier and the referrer verifier suite" "bin/release-sign-verify.sh" \
-    "bin/release-referrer-verify-test.sh"
+  "bin/release-metadata.py" "bin/release-gate.py"
+runeach fail "REQ-CHAIN-007: Release helper near-misses refused" "bin/release-other.py"
+passfam "REQ-CHAIN-007: the sign verifier" "bin/release-sign-verify.sh"
 runeach fail "REQ-CHAIN-007: sign-verify and referrer-verify-test near-misses refused" \
     "bin/release-sign-verify.py" "bin/release-sign-verify.sh.bak" "bin/Release-Sign-Verify.sh" \
     "bin/sub/release-sign-verify.sh" "bin/release-referrer-verify.sh" "bin/release-referrer-verify-test.py" \
@@ -493,8 +491,6 @@ runeach fail "REQ-CHAIN-007: sign-verify and referrer-verify-test near-misses re
 
 
 
-passfam "REQ-REL-009: the tag jobs judge and its test" \
-  "bin/chain-tag-jobs-judge.py" "bin/chain-tag-jobs-test.sh"
 runeach fail "REQ-REL-009: tag jobs judge near-miss siblings refused" \
   "bin/chain-tag-jobs-judge.sh" "bin/chain-tag-jobs-test.py" "bin/patch-tag-texts-test.py" \
   "bin/patch-tag-texts-test.sh"
@@ -504,12 +500,16 @@ runeach fail "REQ-REL-009: near-miss siblings of the patch notes script refused"
   "bin/tag-notes-test.py" "bin/tag-notes-test.sh" "bin/tag-notes.py.bak" \
   "bin/tag-notess.py" "bin/sub/tag-notes.py" "bin/tag-notes-other-test.sh"
 
-# the hotfix merge flow (v0.4): the release-merge scripts with their tests, and the VERSION file
-passfam "v0.4: the release tag, candidate and merge scripts and their tests" \
-  "bin/release-tag-verify.sh" "bin/release-candidate-compare.sh" "bin/release-merge.sh" "bin/release-merge-hotfix.sh" \
-  "bin/release-tag-verify-test.sh" "bin/release-candidate-compare-test.sh" \
-  "bin/release-merge-test.sh" "bin/release-merge-hotfix-test.sh" "bin/release-tag-test.sh" \
-  "bin/release-verify-test-lib.sh"
+# the hotfix merge flow (v0.4): the release-merge scripts, and the VERSION file
+passfam "v0.4: the release tag, candidate and merge scripts" \
+  "bin/release-tag-verify.sh" "bin/release-candidate-compare.sh" "bin/release-merge.sh"
+runeach fail "v0.4: the removed tag script and its test are refused" "bin/release-tag.sh" "bin/release-tag-test.sh"
+passfam "the hotfix tag test, the promote planner and the build and version scripts" \
+  "bin/hotfix-tag-test.sh" "bin/promote-plan.sh" ".github/scripts/build.sh" ".github/scripts/version.sh"
+runeach fail "their neighbours are refused" \
+  "bin/hotfix-tag.sh" "bin/hotfix-test.sh" "bin/promote-plan-test.sh" "bin/promote-plan.py" "bin/promote.sh" \
+  ".github/scripts/build-test.sh" ".github/scripts/build.py" ".github/scripts/version-test.sh" \
+  ".github/scripts/versions.sh" "bin/build.sh" "bin/version.sh" ".github/build.sh"
 passfam "v0.4: the VERSION file at the repo root" "VERSION"
 # .gitattributes is deleted from the repository (VERSION merges in the merge script) and must not come back
 runeach fail "v0.4: .gitattributes is not admitted" ".gitattributes"

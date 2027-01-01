@@ -14,8 +14,7 @@ GRYPE_VER=0.118.0
 OSV_VER=2.6.0
 SBOMGEN_VER=1.16.0
 SCOUT_VER=1.30.0
-# cosign, witness and crane have no variable: each version is written only in its literal release URLs below, which
-# the pin scan reads.
+# cosign, witness and crane have no variable: each version is written only in its release URL below.
 
 pipeline_fail() { echo "::error::scanner installer: $*  (PIPELINE failure - not a scan finding)" >&2; exit 1; }
 
@@ -26,31 +25,27 @@ esac
 
 arch="$(uname -m)"   # TEST-SUBST
 case "$arch" in
-  x86_64|amd64)
-    A_GRYPE=linux_amd64; A_OSV=osv-scanner_linux_amd64; A_SBOMGEN=amd64; A_SCOUT=linux_amd64 ;;
-  aarch64|arm64)
-    A_GRYPE=linux_arm64; A_OSV=osv-scanner_linux_arm64; A_SBOMGEN=arm64; A_SCOUT=linux_arm64 ;;
+  x86_64|amd64) chip=amd64 crane_chip=x86_64 ;;
+  aarch64|arm64) chip=arm64 crane_chip=arm64 ;;
   *) pipeline_fail "unsupported architecture: $arch" ;;
 esac
 
-# SHA256s per architecture; update alongside the version pins.
-case "${TOOL}:${arch}" in
-  grype:x86_64|grype:amd64) SUM=1d444c5e7360471815f7158f71935fcecc68a3c417d85c7344f770854300bba2 ;;
-  grype:aarch64|grype:arm64) SUM=32aceeb8ee837244775fcb522372c8b3a47914986385f3148f4ee2c930482a84 ;;
-  osv-scanner:x86_64|osv-scanner:amd64) SUM=ca69b3d3cd08f889a49dc0a383122f71cc528b83803671df5fd874d97485b108 ;;
-  osv-scanner:aarch64|osv-scanner:arm64) SUM=2c71403eb443d05891c4f268c3ad771cf4f16e5443463fd7851ef8f454d3c7e4 ;;
-  inspector-sbomgen:x86_64|inspector-sbomgen:amd64)
-    SUM=2aff31bd5f7f426020a5cdda7a58aaebde72e7dae9bc78f687978ad19ef487b4 ;;
-  inspector-sbomgen:aarch64|inspector-sbomgen:arm64)
-    SUM=c0ee096fe6e25123b8420bdd09a14d0dbd15333c017825c6cc815ce68e465d0d ;;
-  docker-scout:x86_64|docker-scout:amd64) SUM=bd8d24896d2aa0f9e01d25830ac53cfd416a3254f8fbfce2cb10bcd7a1afe152 ;;
-  docker-scout:aarch64|docker-scout:arm64) SUM=4396c268e310d692e2f1aeb41945e7acbb1829e0ab3d938f0bc9304de70cffaf ;;
-  cosign:x86_64|cosign:amd64) SUM=318a99ade4156a0c4113aa983b46c0a0830fa7896a096c63121ee47b610a94c6 ;;
-  cosign:aarch64|cosign:arm64) SUM=bbb2ebc765f483cf9fac42da8763dddc2b55b350ee12ea0c44a520a6d6d52334 ;;
-  witness:x86_64|witness:amd64) SUM=543d05898731fe5b9c176443ec596a0242bd27f0b327d73aff60f6f7398b7dd0 ;;
-  witness:aarch64|witness:arm64) SUM=3043bba438276c4c2b1afff7deb97cf1c0301c77515a4b1cff15549b378d2aaf ;;
-  crane:x86_64|crane:amd64) SUM=0ab7a1d6932a213aed964ce97666c3077fe691c8606413674a8b3e0b9ec4cda0 ;;
-  crane:aarch64|crane:arm64) SUM=898c0cff975f898a33e8c4580bdafb0e7c02c7faa33374e946762f97c4ab7110 ;;
+# SHA256s per chip; update alongside the version pins.
+case "${TOOL}:${chip}" in
+  grype:amd64) SUM=1d444c5e7360471815f7158f71935fcecc68a3c417d85c7344f770854300bba2 ;;
+  grype:arm64) SUM=32aceeb8ee837244775fcb522372c8b3a47914986385f3148f4ee2c930482a84 ;;
+  osv-scanner:amd64) SUM=ca69b3d3cd08f889a49dc0a383122f71cc528b83803671df5fd874d97485b108 ;;
+  osv-scanner:arm64) SUM=2c71403eb443d05891c4f268c3ad771cf4f16e5443463fd7851ef8f454d3c7e4 ;;
+  inspector-sbomgen:amd64) SUM=2aff31bd5f7f426020a5cdda7a58aaebde72e7dae9bc78f687978ad19ef487b4 ;;
+  inspector-sbomgen:arm64) SUM=c0ee096fe6e25123b8420bdd09a14d0dbd15333c017825c6cc815ce68e465d0d ;;
+  docker-scout:amd64) SUM=bd8d24896d2aa0f9e01d25830ac53cfd416a3254f8fbfce2cb10bcd7a1afe152 ;;
+  docker-scout:arm64) SUM=4396c268e310d692e2f1aeb41945e7acbb1829e0ab3d938f0bc9304de70cffaf ;;
+  cosign:amd64) SUM=318a99ade4156a0c4113aa983b46c0a0830fa7896a096c63121ee47b610a94c6 ;;
+  cosign:arm64) SUM=bbb2ebc765f483cf9fac42da8763dddc2b55b350ee12ea0c44a520a6d6d52334 ;;
+  witness:amd64) SUM=543d05898731fe5b9c176443ec596a0242bd27f0b327d73aff60f6f7398b7dd0 ;;
+  witness:arm64) SUM=3043bba438276c4c2b1afff7deb97cf1c0301c77515a4b1cff15549b378d2aaf ;;
+  crane:amd64) SUM=0ab7a1d6932a213aed964ce97666c3077fe691c8606413674a8b3e0b9ec4cda0 ;;
+  crane:arm64) SUM=898c0cff975f898a33e8c4580bdafb0e7c02c7faa33374e946762f97c4ab7110 ;;
   govulncheck:*) SUM="" ;;   # a module: pinned by go.sum (tools/govulncheck), not by the sum of a download
   *) pipeline_fail "no pinned checksum for ${TOOL} on ${arch}" ;;
 esac
@@ -74,7 +69,7 @@ verify() { # file
 case "$TOOL" in
   grype)
     # runner lists read 2026-12-09 (ubuntu-24.04 20261129.29.1, ubuntu-24.04-arm 20261207.207.1): no grype
-    url="${GRYPE_BASE}/v${GRYPE_VER}/grype_${GRYPE_VER}_${A_GRYPE}.tar.gz"
+    url="${GRYPE_BASE}/v${GRYPE_VER}/grype_${GRYPE_VER}_linux_${chip}.tar.gz"
     curl -fsSL -o "$tmp/g.tgz" "$url" || pipeline_fail "download failed: $url"
     verify "$tmp/g.tgz"
     tar -xzf "$tmp/g.tgz" -C "$tmp" grype || pipeline_fail "extract failed for grype"
@@ -83,7 +78,7 @@ case "$TOOL" in
     ;;
   osv-scanner)
     # runner lists read 2026-12-09 (ubuntu-24.04 20261129.29.1, ubuntu-24.04-arm 20261207.207.1): no osv-scanner
-    url="${OSV_BASE}/v${OSV_VER}/${A_OSV}"
+    url="${OSV_BASE}/v${OSV_VER}/osv-scanner_linux_${chip}"
     curl -fsSL -o "$tmp/osv-scanner" "$url" || pipeline_fail "download failed: $url"
     verify "$tmp/osv-scanner"
     install -m 0755 "$tmp/osv-scanner" "${DEST}/osv-scanner" || pipeline_fail "install failed for osv-scanner"
@@ -91,10 +86,10 @@ case "$TOOL" in
     ;;
   inspector-sbomgen)
     # runner lists read 2026-12-09 (ubuntu-24.04 20261129.29.1, ubuntu-24.04-arm 20261207.207.1): no inspector-sbomgen
-    url="${SBOMGEN_BASE}/${SBOMGEN_VER}/linux/${A_SBOMGEN}/inspector-sbomgen.zip"
+    url="${SBOMGEN_BASE}/${SBOMGEN_VER}/linux/${chip}/inspector-sbomgen.zip"
     curl -fsSL -o "$tmp/s.zip" "$url" || pipeline_fail "download failed: $url"
     verify "$tmp/s.zip"
-    unzip -q -j "$tmp/s.zip" "inspector-sbomgen-${SBOMGEN_VER}/linux/${A_SBOMGEN}/inspector-sbomgen" -d "$tmp" ||
+    unzip -q -j "$tmp/s.zip" "inspector-sbomgen-${SBOMGEN_VER}/linux/${chip}/inspector-sbomgen" -d "$tmp" ||
       pipeline_fail "extract failed for inspector-sbomgen"
     install -m 0755 "$tmp/inspector-sbomgen" "${DEST}/inspector-sbomgen" ||
       pipeline_fail "install failed for inspector-sbomgen"
@@ -103,7 +98,7 @@ case "$TOOL" in
   docker-scout)
     # runner lists read 2026-12-09 (ubuntu-24.04 20261129.29.1, ubuntu-24.04-arm 20261207.207.1): no docker-scout
     # a Docker CLI plugin: installed as DEST/docker-scout; the caller links it into ~/.docker/cli-plugins
-    url="${SCOUT_BASE}/v${SCOUT_VER}/docker-scout_${SCOUT_VER}_${A_SCOUT}.tar.gz"
+    url="${SCOUT_BASE}/v${SCOUT_VER}/docker-scout_${SCOUT_VER}_linux_${chip}.tar.gz"
     curl -fsSL -o "$tmp/d.tgz" "$url" || pipeline_fail "download failed: $url"
     verify "$tmp/d.tgz"
     tar -xzf "$tmp/d.tgz" -C "$tmp" docker-scout || pipeline_fail "extract failed for docker-scout"
@@ -113,28 +108,17 @@ case "$TOOL" in
     ;;
   cosign)
     # runner lists read 2026-12-09 (ubuntu-24.04 20261129.29.1, ubuntu-24.04-arm 20261207.207.1): no cosign
-    case "$arch" in
-      x86_64|amd64) curl -fsSL -o "$tmp/cosign" \
-        "https://github.com/sigstore/cosign/releases/download/v3.1.6/cosign-linux-amd64" ||
-        pipeline_fail "download failed: cosign" ;;
-      *) curl -fsSL -o "$tmp/cosign" \
-        "https://github.com/sigstore/cosign/releases/download/v3.1.6/cosign-linux-arm64" ||
-        pipeline_fail "download failed: cosign" ;;
-    esac
+    url="https://github.com/sigstore/cosign/releases/download/v3.1.6/cosign-linux-${chip}"
+    curl -fsSL -o "$tmp/cosign" "$url" || pipeline_fail "download failed: $url"
     verify "$tmp/cosign"
     install -m 0755 "$tmp/cosign" "${DEST}/cosign" || pipeline_fail "install failed for cosign"
     "${DEST}/cosign" version >/dev/null || pipeline_fail "cosign does not run after install"
     ;;
   witness)
     # runner lists read 2026-12-09 (ubuntu-24.04 20261129.29.1, ubuntu-24.04-arm 20261207.207.1): no witness
-    case "$arch" in
-      x86_64|amd64) curl -fsSL -o "$tmp/w.tgz" \
-        "https://github.com/in-toto/witness/releases/download/v0.12.0/witness_0.12.0_linux_amd64.tar.gz" ||
-        pipeline_fail "download failed: witness" ;;
-      *) curl -fsSL -o "$tmp/w.tgz" \
-        "https://github.com/in-toto/witness/releases/download/v0.12.0/witness_0.12.0_linux_arm64.tar.gz" ||
-        pipeline_fail "download failed: witness" ;;
-    esac
+    base=https://github.com/in-toto/witness/releases/download/v0.12.0
+    url="${base}/witness_0.12.0_linux_${chip}.tar.gz"
+    curl -fsSL -o "$tmp/w.tgz" "$url" || pipeline_fail "download failed: $url"
     verify "$tmp/w.tgz"
     tar -xzf "$tmp/w.tgz" -C "$tmp" witness || pipeline_fail "extract failed for witness"
     install -m 0755 "$tmp/witness" "${DEST}/witness" || pipeline_fail "install failed for witness"
@@ -160,20 +144,16 @@ case "$TOOL" in
     gorun build -trimpath -o "$tmp/govulncheck" golang.org/x/vuln/cmd/govulncheck ||
       pipeline_fail "go build of govulncheck ${pin} failed"
     reported=$("$tmp/govulncheck" -version 2>/dev/null) || pipeline_fail "the built govulncheck does not run"
-    grep -qx "Scanner: govulncheck@${pin}" <<< "$reported" ||
+    grep -qxF "Scanner: govulncheck@${pin}" <<< "$reported" ||
       pipeline_fail "the built govulncheck does not report version ${pin} (the module's pin)"
     install -m 0755 "$tmp/govulncheck" "${DEST}/govulncheck" || pipeline_fail "install failed for govulncheck"
     ;;
   crane)
-    # runner lists read 2026-12-09 (ubuntu-24.04 20261129.29.1, ubuntu-24.04-arm 20261207.207.1): no crane
-    case "$arch" in
-      x86_64|amd64) curl -fsSL -o "$tmp/c.tgz" \
-    https://github.com/google/go-containerregistry/releases/download/v0.22.1/go-containerregistry_Linux_x86_64.tar.gz ||
-      pipeline_fail "download failed: crane v0.22.1" ;;
-      *) curl -fsSL -o "$tmp/c.tgz" \
-    https://github.com/google/go-containerregistry/releases/download/v0.22.1/go-containerregistry_Linux_arm64.tar.gz ||
-      pipeline_fail "download failed: crane v0.22.1" ;;
-    esac
+    # runner lists read 2026-12-09 (ubuntu-24.04 20261129.29.1, ubuntu-24.04-arm 20261207.207.1): no crane.
+    # Their skopeo 1.13.3 cannot push a layout unchanged: it drops artifactType from the index (run 2026-12-27).
+    base=https://github.com/google/go-containerregistry/releases/download/v0.22.1
+    url="${base}/go-containerregistry_Linux_${crane_chip}.tar.gz"
+    curl -fsSL -o "$tmp/c.tgz" "$url" || pipeline_fail "download failed: $url"
     verify "$tmp/c.tgz"
     tar -xzf "$tmp/c.tgz" -C "$DEST" crane || pipeline_fail "extract failed for crane"
     "${DEST}/crane" version >/dev/null || pipeline_fail "the installed crane binary does not start"

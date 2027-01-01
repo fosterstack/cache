@@ -5,7 +5,8 @@
 # Exit 2: no suite, an unknown suite, a missing argument, or a missing image directory.
 set -euo pipefail
 usage() {
-  echo "check-acceptance: $*; usage: check-acceptance.sh gradle|maven|egress|k8s|android --digests FILE --images DIR" >&2
+  echo "check-acceptance: $*; usage: check-acceptance.sh gradle|maven|egress|k8s|android" \
+    "--digests FILE --images DIR" >&2
   exit 2
 }
 fail() { echo "check-acceptance: $*" >&2; exit 1; }
@@ -27,12 +28,12 @@ while [ $# -gt 0 ]; do
 done
 [ -n "$digests" ] && [ -n "$images" ] || usage "missing argument"
 [ -d "$images" ] || usage "the image directory $images does not exist"
-# The suites run on Java 25, never the runner's default: ubuntu-24.04 image 20261129.29.1 lists 25.0.5+2 as JAVA_HOME_25_X64.
+# The suites run on Java 25, never the runner's default: ubuntu-24.04 image 20261129.29.1 lists it as JAVA_HOME_25_X64.
 [ -n "${JAVA_HOME_25_X64:-}" ] || fail "the runner sets no JAVA_HOME_25_X64: the suites run on Java 25"
 export JAVA_HOME="$JAVA_HOME_25_X64" PATH="$JAVA_HOME_25_X64/bin:$PATH"
 tmp=$(mktemp -d)
+export SCRATCH=$tmp
 cleanup() {
-  [ ! -f "$tmp/extensions.xml" ] || cp "$tmp/extensions.xml" bench/maven-sample/.mvn/extensions.xml
   bash bin/acceptance-serve.sh gradle stop
   rm -rf "$tmp"
 }
@@ -42,15 +43,14 @@ python3 bin/check-bind.py --digests "$digests" --images "$images" || exit 1
 d=$(jq -r '."image-production"' "$digests")
 script=$suite; [ "$suite" != android ] || script=gradle   # the Android suite is the Gradle script on another sample
 [ -f "bin/acceptance-$script.sh" ] || fail "the $suite suite script is not in the tree"
-arch=$(uname -m); arch=${arch/x86_64/amd64}; arch=${arch/aarch64/arm64}   # the linux child this runner can run
+arch=$(dpkg --print-architecture)   # the linux child this runner can run
 # the engine reads a docker-save tar, not a bare OCI layout: build it from the layout Build recorded
 bash bin/layout-archive.sh "$images/production" "$arch" "$tmp/production.tar" fscache:production > /dev/null ||
   fail "the production image layout could not be archived"
-loaded=$(docker load -i "$tmp/production.tar")
-ref=$(sed -n 's/^Loaded image: //p; s/^Loaded image ID: //p' <<< "$loaded" | tail -1)
-[ -n "$ref" ] || fail "docker load named no image for the production candidate"
+docker load -i "$tmp/production.tar" > /dev/null || fail "docker could not load the production candidate"
 # serve takes the image by its ID, never by a tag (REQ-SUP-001-AC42)
-ref=$(docker image inspect --format '{{.Id}}' "$ref") || fail "docker could not inspect the loaded production candidate"
+ref=$(docker image inspect --format '{{.Id}}' fscache:production) ||
+  fail "docker could not inspect the loaded production candidate"
 
 fresh_output() { : > "$tmp/output"; }   # each suite script writes its results=JSON line to its own GITHUB_OUTPUT file
 collect() { sed -n 's/^results=//p' "$tmp/output" >> "$tmp/results"; }
@@ -67,15 +67,14 @@ case "$suite" in
     fresh_output; GITHUB_OUTPUT="$tmp/output" bash bin/acceptance-gradle-pq.sh ||
       fail "the gradle-pq suite script failed against $d"; collect ;;
   maven)
-    cp bench/maven-sample/.mvn/extensions.xml "$tmp/extensions.xml"
     export COLD_LOOKUPS=2 COLD_UPLOADS=5 MODULES=2   # the Maven suite's environment
     for v in 1.2.0 1.2.3; do                         # each version starts from a clean state
       bash bin/acceptance-serve.sh maven stop
-      rm -rf /tmp/mvn-* /tmp/m2-* /tmp/m-cold* /tmp/m-warm*
-      rm -rf bench/maven-sample/target bench/maven-sample/lib/target bench/maven-sample/app/target
+      export SCRATCH="$tmp/maven-$v"
+      mkdir "$SCRATCH"
+      cp -r bench/maven-sample "$SCRATCH/maven-sample"
       # matches <version>1.2.0</version>, refuses <version>${x}</version>
-      sed "s|<version>[0-9.]*</version>|<version>$v</version>|" "$tmp/extensions.xml" \
-        > bench/maven-sample/.mvn/extensions.xml
+      sed -i "s|<version>[0-9.]*</version>|<version>$v</version>|" "$SCRATCH/maven-sample/.mvn/extensions.xml"
       IMAGE_REF="$ref" bash bin/acceptance-serve.sh maven main
       fresh_output; GITHUB_OUTPUT="$tmp/output" bash bin/acceptance-maven.sh ||
         fail "the maven suite script failed against $d"; collect

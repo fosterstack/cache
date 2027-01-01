@@ -24,7 +24,10 @@ func TestReconcileKeepsTmpLeafKeys(t *testing.T) {
 	for k := range keys {
 		put(t, c, k, "body:"+k)
 	}
-	strays := []string{filepath.Join(blobDir, "+tmp", ".tmp-cafecafecafecafecafecafecafecafe"), filepath.Join(blobDir, "+tmp", "other")}
+	strays := []string{
+		filepath.Join(blobDir, "+tmp", ".tmp-cafecafecafecafecafecafecafecafe"),
+		filepath.Join(blobDir, "+tmp", "other"),
+	}
 	if err := os.MkdirAll(filepath.Join(blobDir, "+tmp"), 0o750); err != nil {
 		t.Fatal(err)
 	}

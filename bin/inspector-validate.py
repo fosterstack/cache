@@ -1,15 +1,20 @@
 #!/usr/bin/env python3
 import json
-import re
 import sys
 import urllib.parse
 
-OURS_NAME = re.compile(r"^github\.com/fosterstack/cache($|/)")
-OURS_PURL = re.compile(r"^pkg:golang/github\.com/fosterstack/cache($|[@?#/])")
+OURS = "github.com/fosterstack/cache"
+OURS_PURL = "pkg:golang/" + OURS
+
+
+def is_ours(purl, name):
+    if purl and (purl == OURS_PURL or purl.startswith(tuple(OURS_PURL + c for c in "@?#/"))):
+        return True
+    return isinstance(name, str) and (name == OURS or name.startswith(OURS + "/"))
 
 
 def purl_name_version(purl):
-    s = re.split(r"[?#]", purl, maxsplit=1)[0]
+    s = purl.split("?", 1)[0].split("#", 1)[0]
     if s.startswith("pkg:"):
         s = s[4:]
     s = s.split("/", 1)[1] if "/" in s else s
@@ -30,12 +35,14 @@ def component_pairs(comps):
         purl, name, ver = c.get("purl"), c.get("name"), c.get("version")
         if purl is not None and not isinstance(purl, str):
             raise ValueError("purl is not a string")
-        if (purl and OURS_PURL.match(purl)) or (isinstance(name, str) and OURS_NAME.match(name)):
+        if is_ours(purl, name):
             continue
+        ver = ver if isinstance(ver, str) else ""
         if purl:
-            pairs.append(purl_name_version(purl))
+            purl_name, purl_ver = purl_name_version(purl)
+            pairs.append((purl_name, purl_ver or ver))
         elif isinstance(name, str) and name:
-            pairs.append((name, ver if isinstance(ver, str) else ""))
+            pairs.append((name, ver))
         else:
             raise ValueError("component without purl or name")
     return pairs

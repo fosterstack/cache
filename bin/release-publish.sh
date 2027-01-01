@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Release, third witnessed step: publishes the exact image bytes Build made, by digest from the candidate registry to
-# ghcr.io, then to the Docker Hub mirror, and reads each registry back: every digest must equal the attested one.
+# Release, third witnessed step: publishes the exact image bytes Build made to ghcr.io and the Docker Hub mirror.
+# Each goes up by digest, is read back, signed and checked; only then is any tag put on.
 # Credentials go by standard input only. A version tag that already shows another digest is refused before any push.
 # The images get vX.Y.Z and vX.Y.Z-fips, and the floating tags: vX.Y when this is the highest released version of its
 # line, vX and latest only when this is the highest released version.
@@ -8,10 +8,9 @@ set -euo pipefail
 for name in DOCKERHUB_USERNAME DOCKERHUB_TOKEN GH_TOKEN; do
   if [ -z "${!name:-}" ]; then echo "release-publish: $name is unset" >&2; exit 2; fi
 done
+. bin/release-common.sh
 ver="${RELEASE_TAG#v}"
-repo="fosterstack/cache"
 candidates="ghcr.io/fosterstack/cache-candidates"
-is_digest() { local hex=${1#sha256:}; [[ $1 == "sha256:$hex" && ${#hex} -eq 64 && $hex != *[!0123456789abcdef]* ]]; }
 prod=$(jq -r '."image-production" // empty' witness-build/digests.json)
 fips=$(jq -r '."image-fips" // empty' witness-build/digests.json)
 is_digest "$prod" || { echo "release-publish: the attested image-production digest is missing or malformed" >&2; \
@@ -81,12 +80,12 @@ verify_end_state() {
   return $bad
 }
 highest_now > /dev/null || exit 1       # an unreadable tag list stops the release before any push
-plan=("production:v$ver" "fips:v$ver-fips")
+plan=("production $prod v$ver" "fips $fips v$ver-fips")
 
 for host in ghcr.io docker.io; do
   for entry in "${plan[@]}"; do
-    ref="$host/$repo:${entry#*:}"
-    want="$prod"; [ "${entry%%:*}" = fips ] && want="$fips"
+    read -r v want tag <<< "$entry"
+    ref="$host/$repo:$tag"
     have=$(digest_of "$ref")
     if [ "$have" != none ] && [ "$have" != "$want" ]; then echo \
         "release-publish: $ref already shows another digest ($have, attested $want):" \
@@ -95,14 +94,28 @@ for host in ghcr.io docker.io; do
   done
 done
 
+copy_checked() {
+  crane copy "$1" "$2"
+  got=$(digest_of "$2")
+  if [ "$got" != "$3" ]; then echo \
+      "release-publish: $2 differs: the registry shows $got, Build attested $3" >&2; exit 1; fi
+}
 for host in ghcr.io docker.io; do
   for entry in "${plan[@]}"; do
-    ref="$host/$repo:${entry#*:}"
-    want="$prod"; [ "${entry%%:*}" = fips ] && want="$fips"
-    crane copy "$candidates@$want" "$ref"
-    got=$(digest_of "$ref")
-    if [ "$got" != "$want" ]; then echo \
-        "release-publish: $ref differs: the registry shows $got, Build attested $want" >&2; exit 1; fi
+    read -r v want tag <<< "$entry"
+    ref="$host/$repo@$want"
+    copy_checked "$candidates@$want" "$ref" "$want"
+    cosign attach signature --payload "release-signed/images/$host/$v.payload" \
+      --signature "release-attach/$host/$v.sig" --rekor-response "release-attach/$host/$v.rekor.json" "$ref"
+    cosign verify --key "$pub" --new-bundle-format=false "$ref" > /dev/null ||
+      die "cosign verify --key does not pass on the signature attached to $ref"
+  done
+done
+
+for host in ghcr.io docker.io; do
+  for entry in "${plan[@]}"; do
+    read -r v want tag <<< "$entry"
+    copy_checked "$host/$repo@$want" "$host/$repo:$tag" "$want"
   done
   # decided again now, not from the reading made before the exact tags were pushed
   if ! highest=$(highest_now); then exit 1; fi
@@ -111,11 +124,7 @@ for host in ghcr.io docker.io; do
   [ "$line_highest" = "$ver" ] && floating+=("v${ver%.*}")
   [ "$highest" = "$ver" ] && floating+=("v${ver%%.*}" latest)
   for fl in "${floating[@]}"; do
-    ref="$host/$repo:$fl"
-    crane copy "$candidates@$prod" "$ref"
-    got=$(digest_of "$ref")
-    if [ "$got" != "$prod" ]; then echo \
-        "release-publish: $ref differs: the registry shows $got, Build attested $prod" >&2; exit 1; fi
+    copy_checked "$host/$repo@$prod" "$host/$repo:$fl" "$prod"
   done
 done
 verify_end_state || exit 1
