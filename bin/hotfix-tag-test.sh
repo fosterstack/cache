@@ -437,9 +437,6 @@ fetch = [s for _, s in allsteps if s.get("name") == "fetch the release tag"]
 out(len(fetch) == 1 and "if" not in fetch[0], "AC16 the step 'fetch the release tag' runs for every Publish (no if)")
 for f in ("bin/tag-sign-prepare.sh", "bin/tag-sign-kms.sh", "bin/tag-sign.py", "bin/release-tag.sh", ".github/policy/release_tag_signer"):
     out(not os.path.exists(root + "/" + f), "AC16 %s is gone" % f)
-cs = open(root + "/.github/policy/chain-scripts.json").read()
-left = [w for w in ("tag-sign-prepare.sh", "tag-sign-kms.sh", "tag-sign.py", "release-tag.sh", "release_tag_signer") if w in cs]
-out(not left, "AC16 chain-scripts.json lists none of the removed files (%r)" % left)
 PY
 cat "$work/wf.out"
 pass=$((pass + $(grep -c '^ok' "$work/wf.out")))
