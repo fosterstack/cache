@@ -39,6 +39,8 @@ jq -r '.vex[] | "\(.sha256)  \(.file)"' release-manifest.verified.json | sha256s
 )
 ```
 
+If the `statements` list in `fosterstack-cache.openvex.json` is empty, the release has no statements and you have nothing to load.
+
 ## Grype
 
 Grype reads the OpenVEX file when it scans and leaves out the findings we state do not affect you. Use Grype 0.118.0 or later; earlier versions apply none of our statements. <!-- pinned: upstream -->

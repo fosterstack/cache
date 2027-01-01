@@ -616,15 +616,20 @@ run_with_vex osv-scanner 1 "$(osvrep CVE-2024-51744 v4 v4.5.0)" "$JWT_VEX"
 expect "a Go-module-scoped VEX: a bare package named v4 is not the jwt/v4 module, its finding counts" findings true 1 0
 run_with_vex osv-scanner 1 "$(osvrep CVE-2024-51744 busybox 1.37.0)" "$JWT_VEX"
 expect "a Go-module-scoped VEX: busybox is not the jwt/v4 module, its finding counts" findings true 1 0
-run_with_vex osv-scanner 1 "$(osvrep CVE-2025-60876 evil/busybox 1.37.0)" .vex/fosterstack-cache.openvex.json
-expect "published VEX: evil/busybox 1.37.0 is NOT busybox (namespace kept, finding counts)" findings true 1 0
-run_with_vex osv-scanner 1 "$(osvrep CVE-2025-60876 busybox 1.37.0)" .vex/fosterstack-cache.openvex.json
-expect "published VEX: busybox 1.37.0 is suppressed in the cache image" clean false 0 1
-run_with_vex osv-scanner 1 "$(osvrep CVE-2025-60876 busybox 1.37.0)" .vex/fosterstack-cache.openvex.json debug \
+BB_SUB='"subcomponents":[{"@id":"pkg:generic/busybox@1.37.0"}]'
+BB_PRODUCTS="[{\"@id\":\"pkg:oci/cache?repository_url=ghcr.io/fosterstack/cache\",$BB_SUB},"
+BB_PRODUCTS+="{\"@id\":\"pkg:oci/cache-candidates?repository_url=ghcr.io/fosterstack/cache-candidates\",$BB_SUB}]"
+BB_VEX=$D/v/busybox.json
+vexdoc "$BB_VEX" "[$(vex_statement CVE-2025-60876 '[]' not_affected "$BB_PRODUCTS")]"
+run_with_vex osv-scanner 1 "$(osvrep CVE-2025-60876 evil/busybox 1.37.0)" "$BB_VEX"
+expect "a busybox statement: evil/busybox 1.37.0 is NOT busybox (namespace kept, finding counts)" findings true 1 0
+run_with_vex osv-scanner 1 "$(osvrep CVE-2025-60876 busybox 1.37.0)" "$BB_VEX"
+expect "a busybox statement: busybox 1.37.0 is suppressed in the cache image" clean false 0 1
+run_with_vex osv-scanner 1 "$(osvrep CVE-2025-60876 busybox 1.37.0)" "$BB_VEX" debug \
     linux/arm64 "$CAND_REPO@$AMD"
-expect "published VEX: busybox 1.37.0 is suppressed in the candidates image" clean false 0 1
-run_with_vex osv-scanner 1 "$(osvrep CVE-2025-60876 busybox 1.36.1)" .vex/fosterstack-cache.openvex.json
-expect "published VEX: busybox of another version still counts" findings true 1 0
+expect "a busybox statement: busybox 1.37.0 is suppressed in the candidates image" clean false 0 1
+run_with_vex osv-scanner 1 "$(osvrep CVE-2025-60876 busybox 1.36.1)" "$BB_VEX"
+expect "a busybox statement: busybox of another version still counts" findings true 1 0
 vexdoc "$D/v/sub-alpine.json" \
     "[$(vex_statement CVE-2024-9999 '[]' not_affected \
     '[{"@id":"pkg:oci/cache?repository_url=ghcr.io/fosterstack/cache","subcomponents":[{"@id":"pkg:apk/alpine/'\
@@ -648,7 +653,7 @@ run_with_vex osv-scanner 1 "$(osvrep CVE-2024-9999 @scope/pkg 1.0.0)" "$D/v/sub-
 expect "...but is covered by pkg:npm/%40scope/pkg@1.0.0" clean false 0 1
 run_with_vex osv-scanner 1 "$(osvrep CVE-2024-9999 pkg 1.0.0)" "$D/v/sub-npm-scoped.json"
 expect "...and a scope-less pkg finding is not covered by the scoped subcomponent" findings true 1 0
-run_with_vex osv-scanner 1 "$(osvrep CVE-2025-60876 BusyBox 1.37.0)" .vex/fosterstack-cache.openvex.json
+run_with_vex osv-scanner 1 "$(osvrep CVE-2025-60876 BusyBox 1.37.0)" "$BB_VEX"
 expect "names compare case-sensitively (BusyBox is not busybox): kept" findings true 1 0
 for sub in '[{"@id":"pkg:/busybox@1.37.0"}]' '[{"@id":"pkg:Generic/x@1"}]' '[{"@id":"pkg:1abc/x@1"}]' \
     '[{"@id":"pkg:generic/a//b@1"}]' '[{"@id":"pkg:generic/x@"}]' '[{"@id":"pkg:generic/x/@1"}]' \
@@ -681,10 +686,6 @@ vexdoc "$D/v/sub-checksum.json" \
 run_with_vex osv-scanner 1 "$(osvrep CVE-2024-9999 busybox 1.37.0)" "$D/v/sub-checksum.json"
 expect "a checksum-scoped subcomponent never suppresses a busybox finding without that checksum: the VEX is unreadable,\
  the finding counts" error true 1 0
-for cve in CVE-2025-60876 CVE-2025-46394 CVE-2024-58251; do
-  run_with_vex osv-scanner 1 "$(osvrep $cve busybox 1.37.0)" .vex/fosterstack-cache.openvex.json
-  expect "published VEX ($cve, busybox 1.37.0) still suppresses after the qualifier rule" clean false 0 1
-done
 
 mf=$D/pk1; : >"$mf"; child "$mf" 1 linux/amd64 0 "$GRYPE_CLEAN" 3; child "$mf" 2 linux/arm64 0 "$GRYPE_CLEAN" 3
 assert_stmt "grype: every child inventoried packages and found nothing is clean" grype "$mf" clean false 0

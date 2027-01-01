@@ -292,8 +292,8 @@ def check_vex(data):
         if key not in ("@context", "statements"):
             check_typed("document", key, value)
     statements = doc["statements"]
-    if not isinstance(statements, list) or not statements:
-        raise Refuse("vex: statements must be a non-empty list")
+    if not isinstance(statements, list):
+        raise Refuse("vex: statements must be a list")
     reject_duplicates(statements, "statements")
     for statement in statements:
         check_statement(statement)

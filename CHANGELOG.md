@@ -18,6 +18,17 @@ The section also lists each VEX statement we added or changed. A VEX statement i
 vulnerability your scanner reports affects our images ([how to use them](docs/using-our-vex.md)). Last, it says that
 nothing else behaves differently from the release before it.
 
+## v0.6.1 <!-- pinned: historical -->
+
+This release corrects our VEX statements. The server works exactly as before.
+
+We removed four statements about packages that are not in our images:
+
+- CVE-2025-60876, CVE-2025-46394 and CVE-2024-58251, about BusyBox 1.37.0. Our images do not contain BusyBox. <!-- pinned: upstream -->
+- CVE-2026-111943, about version 1.27.2 of the Go standard library. Our images are built with Go 1.27.5, which has the fix. <!-- pinned: upstream -->
+
+This release has no VEX statements, so you have nothing to load into your scanner. Nothing else behaves differently from the release before it.
+
 ## v0.5.17 <!-- pinned: historical -->
 
 This release changes only our build and release tooling, and the version number. The server and the images work exactly as before, so you don't need to upgrade for it.
