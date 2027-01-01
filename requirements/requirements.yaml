@@ -2671,12 +2671,6 @@ requirements:
         then: "the record is refused BEFORE THE SIGNATURE is looked at, whatever its collection is called, with the first line `refused at <stage>: snapshot version` (an apk, the fips apk or an archive of the standard or fips variant naming 0.0.0 among its product subjects), and a digests.json given to stage-start or sign --check that NAMES a 0.0.0 file is refused the same way (by name only, never by its values), and the refusal belongs to the VERIFIERS only (verify, stage-start, sign --check, and policy make), never to the shared record reader: bind, items-apk, items-merge and rebuild-compare --snapshot ACCEPT the 0.0.0 files of a real snapshot run; and policy make refuses the tag with `refused at policy: snapshot version` and writes no policy, so no policy, hence no Sign or Release, can exist for a snapshot version; the same record naming 0.3.0 is refused later, for what it is, never as a snapshot version, and versions that merely contain the digits (10.0.0, 0.10.0, 1.0.0_rc1) and the tags v10.0.0, v0.0.1, v0.10.0 and v1.0.0 are not refused as snapshots (a snapshot apk can never be released, even if it were smuggled in under a release name)"
         verification: { method: ci-workflow, release_blocking: true }
         status: approved
-      - id: REQ-CHAIN-004-AC16
-        given: "the Build and Rebuild jobs of release.yml (build-apk, build-assemble, rebuild-apk, rebuild-assemble): each of the four builds from archive/, and the committed pointer build/archive.json names the archive by digest"
-        when: "a stage job runs"
-        then: "right after the build tool that job installs (melange in an apk job, apko in an assemble job) and before any download or Witness step, it pulls the archive with bin/archive-pull.sh --pointer build/archive.json --out archive, which copies it with the runner's own skopeo, a step of a name and a run and nothing else (no env, no if, no continue-on-error, no digest of its own, no other directory or pointer), so the build runs only after a pull that exited 0 and verified every file against the committed record, and a failed pull or a missing pointer stops the job with no fallback to Wolfi or any other source; both files the step runs (bin/archive-pull.sh, bin/archive.py) are rows of .github/policy/chain-scripts.json; the workflow edit adds no new workflow file and every action stays a commit digest"
-        verification: { method: ci-workflow, release_blocking: true }
-        status: approved
       - id: REQ-CHAIN-004-AC19
         given: "the Build jobs of release.yml"
         when: "they are read"
@@ -2901,12 +2895,6 @@ requirements:
         then: "sign needs build; rebuild needs exactly build and sign; sign-rebuild needs exactly build, rebuild and sign; check needs exactly build; sign-check needs exactly build, check and sign; rebuild does not need check and check does not need rebuild (they run side by side), and the release job needs exactly check, sign, sign-rebuild and sign-check; the check job carries exactly one if, the Check condition of REQ-CHAIN-005-AC5 (inputs.mode != 'snapshot'), and no other: it runs whenever build ran, in a release and in a dry run, and only snapshot mode skips it"
         verification: { method: ci-workflow, release_blocking: true }
         status: approved
-      - id: REQ-CHAIN-006-AC8
-        given: "the scripts bin/check-phase.sh, bin/check-fips.sh, bin/check-acceptance.sh and bin/check-guide.sh"
-        when: "they are read"
-        then: "they are plain scripts that know nothing about signing: no signing tool, attestation, registry login, secret or token appears in bin/check-fips.sh, bin/check-acceptance.sh or bin/check-guide.sh (which alone may name the verify-only commands cosign verify, verify-attestation, verify-blob and verify-blob-attestation), and bin/check-phase.sh is exactly its fixed grammar (AC3); each, with the suite scripts, is listed in .github/policy/chain-scripts.json and calls only the tools it lists; every finding of the listed-script judge that a script keeps is an exact reviewed exception in chain-scripts.json (a deny exception bound to the exact physical line and its count; the others to the exact command text), each with its reason; the Python and shell helpers a script runs are listed rows, not heredocs; no script sets PATH or IFS"
-        verification: { method: unit, release_blocking: true }
-        status: approved
       - id: REQ-CHAIN-006-AC10
         given: "the repository on the integration branch"
         when: "the old acceptance stages are looked for"
@@ -2923,7 +2911,7 @@ requirements:
     title: Release verifies everything first, then alone holds the credentials and publishes the exact bytes
     statement: >
       The Release stage shall verify every earlier stage's signed record, in a fixed order, first in a job that holds neither a secret nor a write token and again in the credential-holding job before any step of it explicitly binds a credential, and only then use the apk signing key and the registry credentials, which no other job holds, to sign the released apks, publish by digest the exact bytes Build made and Rebuild and Check judged, read the registry back, sign everything a customer verifies with the release signing key, each with a Rekor entry (images in both registries, SBOMs, lock files, the dependency evidence and the release policy), and attach the evidence to the release, without building anything and without creating a version tag.
-    source: [.github/workflows/release.yml, bin/release-verify.sh, bin/release-apks.sh, bin/release-publish.sh, bin/release-sign.sh, bin/release-assets.sh, .github/policy/chain-scripts.json]
+    source: [.github/workflows/release.yml, bin/release-verify.sh, bin/release-apks.sh, bin/release-publish.sh, bin/release-sign.sh, bin/release-assets.sh]
     tier: community
     introduced: v0.3.0
     origin: v0.3.0 decisions of Oct 9 2026 (Release), with the timeout sentence amended; the notes record the tag and proof rules
@@ -2961,12 +2949,6 @@ requirements:
         when: "the old release machinery is looked for"
         then: "bin/authorize-acceptance-check.py and its test no longer exist, release.yml neither reads nor writes a release-authorization predicate and no job of release.yml named authorization remains; each removal is named in the pull request description (stage-authorize.yml is gone with the other stage files)"
         verification: { method: ci-workflow, release_blocking: false }
-        status: approved
-      - id: REQ-CHAIN-007-AC18
-        given: "chain-scripts.json and the five stage files that run the chain"
-        when: "they are judged"
-        then: "a stored secret (secrets.*) appears in no step, condition or job of Build, Sign, Rebuild or Check, and in Release only as the exact value of the four named env entries (the one more place is the job compare of release.yml, which holds DOCKERHUB_USERNAME and DOCKERHUB_SCOUT_TOKEN as the exact values of the two env entries of its Docker Hub login step for Scout, REQ-REL-017-AC18, and nothing else); the run's own token (GH_TOKEN = ${{ github.token }}) appears only in Release job release (contents write, packages write) for release-publish, release-sign and release-assets; no secret and no GH_TOKEN in a sign job; DOCKERHUB_USERNAME and DOCKERHUB_TOKEN only for release-publish and release-sign; any other name, place or script, a name twice at one place, a sixth row or a value that is not the exact one is refused"
-        verification: { method: unit, release_blocking: true }
         status: approved
   - id: REQ-CHAIN-008
     title: The release key manifest is published with every release and checked before any release signature

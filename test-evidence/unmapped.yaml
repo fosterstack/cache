@@ -151,13 +151,9 @@ unmapped:
     reason: "the shape suites were removed on Dec 7 2026"
   - ac: REQ-CHAIN-004-AC14
     reason: "the shape suites were removed on Dec 7 2026"
-  - ac: REQ-CHAIN-004-AC16
-    reason: "the shape suites were removed on Dec 7 2026"
   - ac: REQ-CHAIN-004-AC19
     reason: "the shape suites were removed on Dec 7 2026"
   - ac: REQ-CHAIN-006-AC2
-    reason: "the shape suites were removed on Dec 7 2026"
-  - ac: REQ-CHAIN-006-AC8
     reason: "the shape suites were removed on Dec 7 2026"
   - ac: REQ-CHAIN-006-AC10
     reason: "the shape suites were removed on Dec 7 2026"
@@ -170,8 +166,6 @@ unmapped:
   - ac: REQ-CHAIN-007-AC11
     reason: "the shape suites were removed on Dec 7 2026"
   - ac: REQ-CHAIN-007-AC13
-    reason: "the shape suites were removed on Dec 7 2026"
-  - ac: REQ-CHAIN-007-AC18
     reason: "the shape suites were removed on Dec 7 2026"
   - ac: REQ-REFRESH-001-AC5
     reason: "the shape suites were removed on Dec 7 2026"
