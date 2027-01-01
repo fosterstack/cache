@@ -3,7 +3,7 @@
 Every image and file of a release is signed with the release key.
 Each step checks a signature with the release public key and a Rekor entry, not with a workflow identity.
 
-You need jq and cosign 2.6.0 or later. The steps cover both images: production and -fips. <!-- pinned: upstream -->
+You need jq and cosign 3.1.4 or later. The steps cover both images: production and -fips. <!-- pinned: upstream -->
 
 From the release page, download `digests.json`, `provenance.bundle.json` and step 5's four files with their `.bundle` files. Then set these once:
 
