@@ -18,7 +18,7 @@ The section also lists each VEX statement we added or changed. A VEX statement i
 vulnerability your scanner reports affects our images ([how to use them](docs/using-our-vex.md)). Last, it says that
 nothing else behaves differently from the release before it.
 
-## v0.6.1 <!-- pinned: historical -->
+## v0.6.2 <!-- pinned: historical -->
 
 This release corrects our VEX statements. The server works exactly as before.
 
